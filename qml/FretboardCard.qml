@@ -19,6 +19,7 @@ Rectangle {
   property bool isPlaying: false
   property bool startExpanded: true
   property bool expanded: startExpanded
+  property bool rhythmMenuOpen: false
   onStartExpandedChanged: expanded = startExpanded
 
   // Signals for host applications (QtQuick, Quickshell, PySide6, etc.)
@@ -34,8 +35,18 @@ Rectangle {
   readonly property var chordList: (cardData && cardData.chords && cardData.chords.length > 0) ? cardData.chords : []
   readonly property var noteList: (cardData && cardData.notes && cardData.notes.length > 0) ? cardData.notes : []
   readonly property int stringCount: (cardData && Number(cardData.strings) > 0) ? Number(cardData.strings) : (kind === "bass" ? 4 : 6)
-  readonly property var guitarRhythms: ["8ths", "strum", "sync", "arp"]
-  readonly property var bassRhythms: ["groove", "8ths", "step"]
+  readonly property var guitarRhythmOptions: [
+    { id: "8ths",  label: "8ths",  hint: "Driving 8th-note pulse" },
+    { id: "strum", label: "Strum", hint: "Open acoustic strum" },
+    { id: "sync",  label: "Sync",  hint: "Syncopated push groove" },
+    { id: "arp",   label: "Arp",   hint: "Broken string arpeggio" }
+  ]
+  readonly property var bassRhythmOptions: [
+    { id: "groove", label: "Groove", hint: "Locked pocket bass" },
+    { id: "8ths",   label: "8ths",   hint: "Steady driving 8ths" },
+    { id: "step",   label: "Step",   hint: "Clean note-by-note" }
+  ]
+  readonly property var activeRhythmOptions: isGuitarChords ? guitarRhythmOptions : bassRhythmOptions
   property string activeRhythm: (cardData && cardData.rhythm) ? String(cardData.rhythm) : (isGuitarChords ? "8ths" : "groove")
   readonly property string cardPreviewId: String((cardData && cardData.previewId) ? cardData.previewId : (kind + ":" + String((cardData && cardData.title) || "")))
   readonly property string rhythmLabel: {
@@ -48,33 +59,79 @@ Rectangle {
   }
   property int hoveredStep: -1
 
+  function selectRhythm(grooveId) {
+    var next = String(grooveId || "")
+    if (!next) return
+    fbCard.activeRhythm = next
+    fbCard.rhythmMenuOpen = false
+    fbCard.rhythmChanged(fbCard.activeRhythm)
+    if (fbCard.isPlaying) {
+      fbCard.stopRequested(fbCard.cardData)
+      fbCard.playRequested(fbCard.cardData, fbCard.activeRhythm)
+    }
+  }
+
   Layout.fillWidth: true
   Layout.topMargin: 5
-  Layout.preferredHeight: fbCol.implicitHeight + 16
-  implicitHeight: fbCol.implicitHeight + 16
-  radius: 8
-  color: Qt.rgba(surfaceColor.r, surfaceColor.g, surfaceColor.b, 0.72)
+  Layout.preferredHeight: fbCol.implicitHeight + 20
+  implicitHeight: fbCol.implicitHeight + 20
+  radius: 10
+  z: rhythmMenuOpen ? 30 : 0
+  color: Qt.rgba(surfaceColor.r, surfaceColor.g, surfaceColor.b, 0.86)
   border.width: 1
-  border.color: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.42)
+  border.color: fbCard.isPlaying
+    ? Qt.rgba(secondaryAccentColor.r, secondaryAccentColor.g, secondaryAccentColor.b, 0.65)
+    : Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.44)
+
+  Behavior on border.color { ColorAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+  // Subtle top glass specular highlight
+  Rectangle {
+    anchors.top: parent.top
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.leftMargin: 12
+    anchors.rightMargin: 12
+    anchors.topMargin: 1
+    height: 1
+    radius: 1
+    color: Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.10)
+  }
+
+  // Click-outside dismiss catcher when groove dropdown is open
+  MouseArea {
+    visible: fbCard.rhythmMenuOpen
+    anchors.fill: parent
+    z: 40
+    onClicked: fbCard.rhythmMenuOpen = false
+  }
+
+  Keys.onEscapePressed: {
+    if (fbCard.rhythmMenuOpen) {
+      fbCard.rhythmMenuOpen = false
+    }
+  }
 
   ColumnLayout {
     id: fbCol
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.top: parent.top
-    anchors.margins: 7
-    spacing: 6
+    anchors.margins: 10
+    spacing: 8
 
-    // Header Row: Accent Dot + Title + Rhythm Pill + Play/Stop + Collapse
+    // Header Row: Accent Dot + Title + Groove Select + Play/Stop + Collapse
     RowLayout {
+      id: headerRow
       Layout.fillWidth: true
       spacing: 6
 
       Rectangle {
-        width: 7
-        height: 7
+        width: 8
+        height: 8
         radius: 4
-        color: fbCard.accentColor
+        color: fbCard.isPlaying ? fbCard.secondaryAccentColor : fbCard.accentColor
+        Behavior on color { ColorAnimation { duration: 160; easing.type: Easing.OutCubic } }
       }
 
       Text {
@@ -84,58 +141,83 @@ Rectangle {
         text: String((fbCard.cardData && fbCard.cardData.title) ? fbCard.cardData.title : (fbCard.isGuitarChords ? "Guitar Chords" : "Bass Line"))
         color: fbCard.accentColor
         font.family: fbCard.fontFamily
-        font.pixelSize: fbCard.captionFontSize
+        font.pixelSize: fbCard.captionFontSize + 1
         font.bold: true
       }
 
-      // Interactive Rhythm Groove Cycle Pill
+      // Apple-style Dropdown Select for Rhythm Groove
       Rectangle {
-        implicitWidth: rhyTxt.implicitWidth + 10
-        height: 20
-        radius: 5
-        color: Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, rhyMouse.containsMouse ? 0.16 : 0.08)
+        id: rhythmTrigger
+        implicitWidth: rhyRow.implicitWidth + 14
+        height: 24
+        radius: 6
+        scale: rhyMouse.pressed ? 0.97 : 1.0
+        color: fbCard.rhythmMenuOpen
+          ? Qt.rgba(fbCard.accentColor.r, fbCard.accentColor.g, fbCard.accentColor.b, 0.20)
+          : Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, rhyMouse.containsMouse ? 0.14 : 0.08)
         border.width: 1
-        border.color: Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.16)
-        Text {
-          id: rhyTxt
+        border.color: fbCard.rhythmMenuOpen
+          ? Qt.rgba(fbCard.accentColor.r, fbCard.accentColor.g, fbCard.accentColor.b, 0.72)
+          : Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, rhyMouse.containsMouse ? 0.30 : 0.16)
+
+        Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
+
+        Row {
+          id: rhyRow
           anchors.centerIn: parent
-          textFormat: Text.PlainText
-          text: (fbCard.cardData && fbCard.cardData.bpm ? (Math.round(Number(fbCard.cardData.bpm)) + " · ") : "") + fbCard.rhythmLabel
-          color: Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.80)
-          font.family: fbCard.fontFamily
-          font.pixelSize: 9
-          font.bold: true
+          spacing: 5
+
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: (fbCard.cardData && fbCard.cardData.bpm ? (Math.round(Number(fbCard.cardData.bpm)) + " \u00B7 ") : "") + fbCard.rhythmLabel
+            color: fbCard.rhythmMenuOpen ? fbCard.accentColor : Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.90)
+            font.family: fbCard.fontFamily
+            font.pixelSize: 10
+            font.bold: true
+          }
+
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: "\u25BE"
+            color: fbCard.rhythmMenuOpen ? fbCard.accentColor : Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.75)
+            font.family: fbCard.fontFamily
+            font.pixelSize: 11
+            rotation: fbCard.rhythmMenuOpen ? 180 : 0
+            Behavior on rotation { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+          }
         }
+
         MouseArea {
           id: rhyMouse
           anchors.fill: parent
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onEntered: fbCard.tooltipRequested(parent, "Preview rhythm (" + fbCard.rhythmLabel + ") — click to cycle groove")
-          onExited: fbCard.tooltipDismissed(parent)
-          onClicked: {
-            var list = fbCard.isGuitarChords ? fbCard.guitarRhythms : fbCard.bassRhythms
-            var idx = list.indexOf(fbCard.activeRhythm)
-            fbCard.activeRhythm = list[(idx + 1) % list.length]
-            fbCard.rhythmChanged(fbCard.activeRhythm)
-            if (fbCard.isPlaying) {
-              fbCard.stopRequested(fbCard.cardData)
-              fbCard.playRequested(fbCard.cardData, fbCard.activeRhythm)
-            }
-          }
+          onEntered: fbCard.tooltipRequested(rhythmTrigger, "Select preview groove (" + fbCard.rhythmLabel + ")")
+          onExited: fbCard.tooltipDismissed(rhythmTrigger)
+          onClicked: fbCard.rhythmMenuOpen = !fbCard.rhythmMenuOpen
         }
       }
 
       // Sonic Preview Play / Stop Button
       Rectangle {
-        implicitWidth: playTxt.implicitWidth + 14
-        height: 20
-        radius: 5
+        id: playBtn
+        implicitWidth: playTxt.implicitWidth + 16
+        height: 24
+        radius: 6
+        scale: playMouse.pressed ? 0.96 : 1.0
         color: fbCard.isPlaying
-          ? Qt.rgba(fbCard.secondaryAccentColor.r, fbCard.secondaryAccentColor.g, fbCard.secondaryAccentColor.b, 0.28)
+          ? Qt.rgba(fbCard.secondaryAccentColor.r, fbCard.secondaryAccentColor.g, fbCard.secondaryAccentColor.b, playMouse.containsMouse ? 0.36 : 0.26)
           : Qt.rgba(fbCard.accentColor.r, fbCard.accentColor.g, fbCard.accentColor.b, playMouse.containsMouse ? 0.30 : 0.18)
         border.width: 1
-        border.color: fbCard.isPlaying ? fbCard.secondaryAccentColor : fbCard.accentColor
+        border.color: fbCard.isPlaying ? fbCard.secondaryAccentColor : Qt.rgba(fbCard.accentColor.r, fbCard.accentColor.g, fbCard.accentColor.b, playMouse.containsMouse ? 0.92 : 0.74)
+
+        Behavior on color { ColorAnimation { duration: 130; easing.type: Easing.OutCubic } }
+        Behavior on border.color { ColorAnimation { duration: 130; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
         Text {
           id: playTxt
@@ -144,7 +226,7 @@ Rectangle {
           text: fbCard.isPlaying ? "\u25A0 Stop" : "\u25B6 Play"
           color: fbCard.isPlaying ? fbCard.secondaryAccentColor : fbCard.accentColor
           font.family: fbCard.fontFamily
-          font.pixelSize: 9
+          font.pixelSize: 10
           font.bold: true
         }
         MouseArea {
@@ -152,9 +234,10 @@ Rectangle {
           anchors.fill: parent
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onEntered: fbCard.tooltipRequested(parent, fbCard.isPlaying ? "Stop audio preview" : ("Play " + (fbCard.isGuitarChords ? "guitar chords" : "bass line") + " in " + fbCard.rhythmLabel + " groove"))
-          onExited: fbCard.tooltipDismissed(parent)
+          onEntered: fbCard.tooltipRequested(playBtn, fbCard.isPlaying ? "Stop audio preview" : ("Play " + (fbCard.isGuitarChords ? "guitar chords" : "bass line") + " in " + fbCard.rhythmLabel + " groove"))
+          onExited: fbCard.tooltipDismissed(playBtn)
           onClicked: {
+            fbCard.rhythmMenuOpen = false
             if (fbCard.isPlaying) fbCard.stopRequested(fbCard.cardData)
             else fbCard.playRequested(fbCard.cardData, fbCard.activeRhythm)
           }
@@ -163,26 +246,39 @@ Rectangle {
 
       // Collapse / Expand Toggle Button
       Rectangle {
-        width: 20
-        height: 20
-        radius: 5
-        color: Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, foldMouse.containsMouse ? 0.16 : 0.07)
+        id: foldBtn
+        width: 24
+        height: 24
+        radius: 6
+        scale: foldMouse.pressed ? 0.94 : 1.0
+        color: Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, foldMouse.containsMouse ? 0.16 : 0.08)
+        border.width: 1
+        border.color: Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, foldMouse.containsMouse ? 0.24 : 0.12)
+
+        Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
+
         Text {
           anchors.centerIn: parent
           textFormat: Text.PlainText
-          text: fbCard.expanded ? "\u25BE" : "\u25B8"
-          color: Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.72)
+          text: "\u25BE"
+          color: Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.84)
           font.family: fbCard.fontFamily
           font.pixelSize: 11
+          rotation: fbCard.expanded ? 0 : -90
+          Behavior on rotation { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
         }
         MouseArea {
           id: foldMouse
           anchors.fill: parent
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onEntered: fbCard.tooltipRequested(parent, fbCard.expanded ? "Collapse fretboard diagram" : "Expand fretboard diagram")
-          onExited: fbCard.tooltipDismissed(parent)
-          onClicked: fbCard.expanded = !fbCard.expanded
+          onEntered: fbCard.tooltipRequested(foldBtn, fbCard.expanded ? "Collapse fretboard diagram" : "Expand fretboard diagram")
+          onExited: fbCard.tooltipDismissed(foldBtn)
+          onClicked: {
+            fbCard.rhythmMenuOpen = false
+            fbCard.expanded = !fbCard.expanded
+          }
         }
       }
     }
@@ -191,11 +287,15 @@ Rectangle {
     // MODE A: GUITAR CHORD BOXES (2-column fret-numbered diagrams)
     // =========================================================================
     GridLayout {
-      visible: fbCard.expanded && fbCard.isGuitarChords && fbCard.chordList.length > 0
+      id: guitarGrid
+      visible: opacity > 0.01 && fbCard.isGuitarChords && fbCard.chordList.length > 0
+      opacity: fbCard.expanded ? 1.0 : 0.0
       Layout.fillWidth: true
       columns: 2
-      rowSpacing: 6
-      columnSpacing: 6
+      rowSpacing: 8
+      columnSpacing: 8
+
+      Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
       Repeater {
         model: fbCard.chordList
@@ -203,31 +303,35 @@ Rectangle {
           id: chordBox
           required property var modelData
           Layout.fillWidth: true
-          Layout.preferredHeight: 146
-          implicitHeight: 146
-          radius: 7
+          Layout.preferredHeight: 152
+          implicitHeight: 152
+          radius: 8
+          scale: chordMouse.pressed ? 0.98 : 1.0
           color: chordMouse.pressed
             ? Qt.rgba(fbCard.accentColor.r, fbCard.accentColor.g, fbCard.accentColor.b, 0.22)
-            : (chordMouse.containsMouse ? Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.11) : Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.06))
+            : (chordMouse.containsMouse ? Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.11) : Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.055))
           border.width: chordMouse.containsMouse ? 1.4 : 1
           border.color: chordMouse.pressed
             ? fbCard.secondaryAccentColor
-            : (chordMouse.containsMouse ? Qt.rgba(fbCard.accentColor.r, fbCard.accentColor.g, fbCard.accentColor.b, 0.72) : Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.14))
+            : (chordMouse.containsMouse ? Qt.rgba(fbCard.accentColor.r, fbCard.accentColor.g, fbCard.accentColor.b, 0.78) : Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.14))
 
-          Behavior on color { ColorAnimation { duration: 90 } }
+          Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+          Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+          Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
           Text {
-            visible: chordMouse.containsMouse
+            opacity: chordMouse.containsMouse ? 1.0 : 0.0
             anchors.top: parent.top
             anchors.right: parent.right
-            anchors.topMargin: 5
-            anchors.rightMargin: 7
+            anchors.topMargin: 6
+            anchors.rightMargin: 8
             z: 2
             textFormat: Text.PlainText
             text: "\u25B6"
             color: fbCard.accentColor
             font.family: fbCard.fontFamily
             font.pixelSize: 10
+            Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
           }
 
           MouseArea {
@@ -279,28 +383,28 @@ Rectangle {
               ctx.font = "700 13px monospace"
               ctx.textAlign = "center"
               ctx.fillStyle = String(fbCard.textColor)
-              ctx.fillText(String(c.name || ""), width * 0.5, 17)
+              ctx.fillText(String(c.name || ""), width * 0.5, 18)
 
-              // Grid bounds
-              var leftPad = baseFret > 1 ? 30 : 20
-              var rightPad = 16
+              // Balanced grid bounds so outer string dots never crowd the card edges
+              var leftPad = baseFret > 1 ? 32 : 22
+              var rightPad = 22
               var gridX = leftPad
               var gridW = Math.max(72, width - leftPad - rightPad)
-              var gridY = 36
-              var gridH = height - 56
+              var gridY = 38
+              var gridH = height - 60
               var strStep = gridW / 5.0
               var fretStep = gridH / numRows
 
               // Top nut (open position) OR fret number badge ("5fr")
               if (baseFret === 1) {
-                ctx.fillStyle = "rgba(248,250,252,0.88)"
+                ctx.fillStyle = "rgba(248,250,252,0.92)"
                 ctx.fillRect(gridX - 1, gridY - 2, gridW + 2, 4)
               } else {
                 ctx.font = "700 10px monospace"
                 ctx.textAlign = "right"
                 ctx.fillStyle = String(fbCard.accentColor)
                 ctx.fillText(baseFret + "fr", gridX - 6, gridY + fretStep * 0.5 + 3)
-                ctx.strokeStyle = "rgba(248,250,252,0.30)"
+                ctx.strokeStyle = "rgba(248,250,252,0.34)"
                 ctx.lineWidth = 1.4
                 ctx.beginPath()
                 ctx.moveTo(gridX, gridY)
@@ -309,7 +413,7 @@ Rectangle {
               }
 
               // Horizontal fret wires
-              ctx.strokeStyle = "rgba(248,250,252,0.20)"
+              ctx.strokeStyle = "rgba(248,250,252,0.22)"
               ctx.lineWidth = 1
               for (var r = 1; r <= numRows; r++) {
                 var fy = gridY + r * fretStep
@@ -323,17 +427,17 @@ Rectangle {
               var sNames = ["E", "A", "D", "G", "B", "e"]
               for (var s = 0; s < 6; s++) {
                 var sx = gridX + s * strStep
-                ctx.strokeStyle = "rgba(248,250,252," + (0.44 - s * 0.04) + ")"
+                ctx.strokeStyle = "rgba(248,250,252," + (0.48 - s * 0.04) + ")"
                 ctx.lineWidth = 2.0 - s * 0.22
                 ctx.beginPath()
                 ctx.moveTo(sx, gridY)
                 ctx.lineTo(sx, gridY + gridH)
                 ctx.stroke()
 
-                ctx.font = "600 9px monospace"
+                ctx.font = "600 9.5px monospace"
                 ctx.textAlign = "center"
-                ctx.fillStyle = "rgba(248,250,252,0.42)"
-                ctx.fillText(sNames[s], sx, gridY + gridH + 13)
+                ctx.fillStyle = "rgba(248,250,252,0.58)"
+                ctx.fillText(sNames[s], sx, gridY + gridH + 14)
               }
 
               // Optional Barre bar
@@ -343,7 +447,7 @@ Rectangle {
                   var bx0 = gridX + Math.max(0, Number(barre.from)) * strStep
                   var bx1 = gridX + Math.min(5, Number(barre.to)) * strStep
                   var by = gridY + (bRow + 0.5) * fretStep
-                  ctx.strokeStyle = "rgba(88,196,220,0.45)"
+                  ctx.strokeStyle = "rgba(88,196,220,0.48)"
                   ctx.lineWidth = 13
                   ctx.lineCap = "round"
                   ctx.beginPath()
@@ -360,11 +464,11 @@ Rectangle {
                 if (fval < 0) {
                   ctx.font = "700 11px monospace"
                   ctx.textAlign = "center"
-                  ctx.fillStyle = "rgba(244,63,94,0.85)"
+                  ctx.fillStyle = "rgba(244,63,94,0.90)"
                   ctx.fillText("\u00D7", px, gridY - 6)
                 } else if (fval === 0) {
                   ctx.strokeStyle = String(fbCard.secondaryAccentColor)
-                  ctx.lineWidth = 1.6
+                  ctx.lineWidth = 1.7
                   ctx.beginPath()
                   ctx.arc(px, gridY - 9, 4.2, 0, Math.PI * 2)
                   ctx.stroke()
@@ -377,17 +481,17 @@ Rectangle {
                       if (Number(roots[ri]) === si) { isRoot = true; break }
                     }
                     ctx.beginPath()
-                    ctx.arc(px, py, 8.2, 0, Math.PI * 2)
+                    ctx.arc(px, py, 7.8, 0, Math.PI * 2)
                     ctx.fillStyle = isRoot ? String(fbCard.accentColor) : "#58C4DC"
                     ctx.fill()
-                    ctx.strokeStyle = "rgba(9,13,22,0.85)"
+                    ctx.strokeStyle = "rgba(9,13,22,0.88)"
                     ctx.lineWidth = 1.2
                     ctx.stroke()
 
                     ctx.font = "700 9.5px monospace"
                     ctx.textAlign = "center"
                     ctx.fillStyle = String(fbCard.surfaceColor)
-                    ctx.fillText(String(fval), px, py + 3.3)
+                    ctx.fillText(String(fval), px, py + 3.2)
                   }
                 }
               }
@@ -401,16 +505,19 @@ Rectangle {
     // MODE B: HORIZONTAL BASS / GUITAR RIFF FRETBOARD + INTERACTIVE STEP STRIP
     // =========================================================================
     ColumnLayout {
-      visible: fbCard.expanded && !fbCard.isGuitarChords && fbCard.noteList.length > 0
+      visible: opacity > 0.01 && !fbCard.isGuitarChords && fbCard.noteList.length > 0
+      opacity: fbCard.expanded ? 1.0 : 0.0
       Layout.fillWidth: true
-      spacing: 5
+      spacing: 7
+
+      Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
       Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: fbCard.stringCount === 4 ? 106 : 132
-        implicitHeight: fbCard.stringCount === 4 ? 106 : 132
-        radius: 7
-        color: Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.05)
+        Layout.preferredHeight: fbCard.stringCount === 4 ? 112 : 138
+        implicitHeight: fbCard.stringCount === 4 ? 112 : 138
+        radius: 8
+        color: Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.055)
         border.width: 1
         border.color: Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.14)
 
@@ -441,10 +548,10 @@ Rectangle {
             var endF = Math.max(startF + 7, maxF + 1)
             var cols = (endF - startF) + 1
 
-            var leftPad = 24
-            var rightPad = 12
-            var topPad = 14
-            var botPad = 22
+            var leftPad = 26
+            var rightPad = 14
+            var topPad = 15
+            var botPad = 24
             var neckX = leftPad
             var neckW = Math.max(120, width - leftPad - rightPad)
             var neckY = topPad
@@ -453,7 +560,7 @@ Rectangle {
             var rowStep = strCount > 1 ? (neckH / (strCount - 1)) : neckH
 
             // Subtle fretboard backing
-            ctx.fillStyle = "rgba(15,23,42,0.55)"
+            ctx.fillStyle = "rgba(15,23,42,0.62)"
             ctx.fillRect(neckX, neckY - 4, neckW, neckH + 8)
 
             // Fret wires, inlay dots (3,5,7,9,12), and bottom fret numbers
@@ -462,10 +569,10 @@ Rectangle {
               var fNum = startF + c
               var fx = neckX + (c + 1) * colW
               if (fNum === 0) {
-                ctx.fillStyle = "rgba(248,250,252,0.82)"
+                ctx.fillStyle = "rgba(248,250,252,0.88)"
                 ctx.fillRect(fx - 2, neckY - 4, 3.5, neckH + 8)
               } else {
-                ctx.strokeStyle = "rgba(248,250,252,0.20)"
+                ctx.strokeStyle = "rgba(248,250,252,0.22)"
                 ctx.lineWidth = 1
                 ctx.beginPath()
                 ctx.moveTo(fx, neckY - 4)
@@ -473,15 +580,15 @@ Rectangle {
                 ctx.stroke()
               }
               if (inlays.indexOf(fNum) !== -1) {
-                ctx.fillStyle = "rgba(248,250,252,0.12)"
+                ctx.fillStyle = "rgba(248,250,252,0.14)"
                 ctx.beginPath()
                 ctx.arc(neckX + (c + 0.5) * colW, neckY + neckH * 0.5, 4, 0, Math.PI * 2)
                 ctx.fill()
               }
-              ctx.font = "600 8.5px monospace"
+              ctx.font = "600 9px monospace"
               ctx.textAlign = "center"
-              ctx.fillStyle = fNum === 0 ? String(fbCard.secondaryAccentColor) : "rgba(248,250,252,0.45)"
-              ctx.fillText(String(fNum), neckX + (c + 0.5) * colW, height - 6)
+              ctx.fillStyle = fNum === 0 ? String(fbCard.secondaryAccentColor) : "rgba(248,250,252,0.58)"
+              ctx.fillText(String(fNum), neckX + (c + 0.5) * colW, height - 7)
             }
 
             // Horizontal strings (TAB orientation: highest string on TOP, Low E on BOTTOM)
@@ -489,7 +596,7 @@ Rectangle {
             for (var s = 0; s < strCount; s++) {
               var rowFromTop = (strCount - 1) - s
               var sy = neckY + rowFromTop * rowStep
-              ctx.strokeStyle = "rgba(248,250,252," + (0.48 - s * 0.05) + ")"
+              ctx.strokeStyle = "rgba(248,250,252," + (0.52 - s * 0.05) + ")"
               ctx.lineWidth = 2.4 - s * 0.30
               ctx.beginPath()
               ctx.moveTo(neckX, sy)
@@ -498,8 +605,8 @@ Rectangle {
 
               ctx.font = "700 10px monospace"
               ctx.textAlign = "right"
-              ctx.fillStyle = "rgba(248,250,252,0.68)"
-              ctx.fillText(sLabels[s], neckX - 7, sy + 3.5)
+              ctx.fillStyle = "rgba(248,250,252,0.78)"
+              ctx.fillText(sLabels[s], neckX - 8, sy + 3.5)
             }
 
             // Plot every bass/riff note on its exact string & fret
@@ -516,7 +623,7 @@ Rectangle {
 
               if (isHi) {
                 ctx.beginPath()
-                ctx.arc(nx, ny, 12.5, 0, Math.PI * 2)
+                ctx.arc(nx, ny, 13.0, 0, Math.PI * 2)
                 ctx.fillStyle = "rgba(255,255,255,0.28)"
                 ctx.fill()
               }
@@ -541,7 +648,7 @@ Rectangle {
       // Interactive play-order sequence strip (hovering highlights exact fret on neck)
       Flow {
         Layout.fillWidth: true
-        spacing: 4
+        spacing: 5
 
         Repeater {
           model: fbCard.noteList
@@ -552,16 +659,21 @@ Rectangle {
             readonly property var sNames: fbCard.stringCount === 4 ? ["E", "A", "D", "G"] : ["E", "A", "D", "G", "B", "e"]
             readonly property string sName: sNames[Math.max(0, Math.min(sNames.length - 1, Number(modelData.string) || 0))]
             readonly property bool isHi: fbCard.hoveredStep === index
-            implicitWidth: stepTxt.implicitWidth + 12
-            height: 20
-            radius: 5
+            implicitWidth: stepTxt.implicitWidth + 14
+            height: 22
+            radius: 6
+            scale: stepMouse.pressed ? 0.96 : 1.0
             color: isHi
               ? Qt.rgba(fbCard.accentColor.r, fbCard.accentColor.g, fbCard.accentColor.b, 0.34)
               : Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.08)
             border.width: 1
             border.color: isHi
               ? fbCard.accentColor
-              : Qt.rgba(fbCard.accentColor.r, fbCard.accentColor.g, fbCard.accentColor.b, modelData.root ? 0.42 : 0.18)
+              : Qt.rgba(fbCard.accentColor.r, fbCard.accentColor.g, fbCard.accentColor.b, modelData.root ? 0.45 : 0.22)
+
+            Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+            Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+            Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
 
             Text {
               id: stepTxt
@@ -575,6 +687,7 @@ Rectangle {
             }
 
             MouseArea {
+              id: stepMouse
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
@@ -588,6 +701,106 @@ Rectangle {
               }
               onClicked: fbCard.singleItemClicked(fbCard.cardData, stepPill.modelData)
             }
+          }
+        }
+      }
+    }
+  }
+
+  // Apple-style Floating Popover Menu for Rhythm / Groove Selection
+  Rectangle {
+    id: rhythmMenu
+    z: 60
+    visible: opacity > 0.01
+    opacity: fbCard.rhythmMenuOpen ? 1.0 : 0.0
+    scale: fbCard.rhythmMenuOpen ? 1.0 : 0.96
+    transformOrigin: Item.TopRight
+    width: 176
+    height: rhythmMenuCol.implicitHeight + 10
+    x: Math.max(10, Math.min(fbCard.width - width - 10, rhythmTrigger.x + 10 + rhythmTrigger.width - width))
+    y: fbCard.rhythmMenuOpen ? (headerRow.height + 16) : (headerRow.height + 10)
+    radius: 9
+    color: Qt.rgba(fbCard.surfaceColor.r, fbCard.surfaceColor.g, fbCard.surfaceColor.b, 0.98)
+    border.width: 1
+    border.color: Qt.rgba(fbCard.accentColor.r, fbCard.accentColor.g, fbCard.accentColor.b, 0.52)
+
+    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+    Behavior on y { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+
+    ColumnLayout {
+      id: rhythmMenuCol
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.margins: 5
+      spacing: 2
+
+      Repeater {
+        model: fbCard.activeRhythmOptions
+
+        Rectangle {
+          id: rhyOpt
+          required property var modelData
+          readonly property bool isCurrent: fbCard.activeRhythm === modelData.id
+          Layout.fillWidth: true
+          height: 30
+          radius: 6
+          color: isCurrent
+            ? Qt.rgba(fbCard.accentColor.r, fbCard.accentColor.g, fbCard.accentColor.b, 0.22)
+            : (rhyOptMouse.containsMouse ? Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.11) : "transparent")
+
+          Behavior on color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
+
+          RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
+            spacing: 6
+
+            ColumnLayout {
+              Layout.fillWidth: true
+              spacing: 0
+
+              Text {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: String(rhyOpt.modelData.label || "")
+                color: rhyOpt.isCurrent ? fbCard.accentColor : fbCard.textColor
+                font.family: fbCard.fontFamily
+                font.pixelSize: 10
+                font.bold: true
+              }
+
+              Text {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: String(rhyOpt.modelData.hint || "")
+                color: Qt.rgba(fbCard.textColor.r, fbCard.textColor.g, fbCard.textColor.b, 0.62)
+                font.family: fbCard.fontFamily
+                font.pixelSize: 8
+              }
+            }
+
+            Text {
+              visible: rhyOpt.isCurrent
+              textFormat: Text.PlainText
+              text: "\u2713"
+              color: fbCard.accentColor
+              font.family: fbCard.fontFamily
+              font.pixelSize: 11
+              font.bold: true
+            }
+          }
+
+          MouseArea {
+            id: rhyOptMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: fbCard.selectRhythm(rhyOpt.modelData.id)
           }
         }
       }

@@ -326,3 +326,27 @@ def test_cli_parse_and_render_wav(tmp_path: Path, capsys: pytest.CaptureFixture[
     lyr_meta = json.loads(capsys.readouterr().out)
     assert lyr_meta["ok"] is True
     assert Path(lyr_meta["path"]).exists()
+
+
+def test_qml_cards_have_dropdown_selects_and_balanced_delimiters():
+    qml_dir = Path(__file__).resolve().parent.parent / "qml"
+    fb_src = (qml_dir / "FretboardCard.qml").read_text(encoding="utf-8")
+    lyr_src = (qml_dir / "LyricsCard.qml").read_text(encoding="utf-8")
+
+    # Apple-style dropdown selects replace click-to-cycle controls
+    assert "property bool rhythmMenuOpen:" in fb_src
+    assert "id: rhythmMenu" in fb_src
+    assert "selectRhythm(" in fb_src
+    assert "click to cycle" not in fb_src.lower()
+
+    assert "id: rowSelectMenu" in lyr_src
+    assert "toggleRowMenu(" in lyr_src
+    assert "barSpanOptions" in lyr_src
+    assert "cycle line length" not in lyr_src.lower()
+    assert "cycle vocal layer" not in lyr_src.lower()
+
+    # Smooth animations & zero private paths
+    for name, src in (("FretboardCard.qml", fb_src), ("LyricsCard.qml", lyr_src)):
+        assert "Easing.OutCubic" in src, f"Missing OutCubic animation in {name}"
+        assert "/home/" not in src, f"Hardcoded /home/ path in {name}"
+        assert src.count("{") == src.count("}"), f"Unbalanced braces in {name}"

@@ -45,7 +45,35 @@ Rectangle {
   property var _draftStore: []
   property int draftVersion: 0
 
+  // Active Apple-style dropdown menu state for inline edit rows
+  property int openMenuRow: -1
+  property string openMenuKind: "" // "" | "bars" | "layer"
+  property real openMenuX: 12
+  property real openMenuY: 48
+
   readonly property var layerOptions: ["Lead", "Double L/R", "Harmony", "Whisper", "Falsetto", "Chop"]
+  readonly property var barSpanOptions: [
+    { value: 1, label: "1 bar",  hint: "Short pickup / tag" },
+    { value: 2, label: "2 bars", hint: "Standard vocal phrase" },
+    { value: 4, label: "4 bars", hint: "Extended sustained line" }
+  ]
+
+  function closeMenus() {
+    openMenuRow = -1
+    openMenuKind = ""
+  }
+
+  function toggleRowMenu(rowIdx, kind, anchorItem) {
+    if (openMenuRow === rowIdx && openMenuKind === kind) {
+      closeMenus()
+      return
+    }
+    var pt = anchorItem ? anchorItem.mapToItem(lyrCard, 0, anchorItem.height) : ({ x: 16, y: 80 })
+    openMenuX = pt.x
+    openMenuY = pt.y + 4
+    openMenuRow = rowIdx
+    openMenuKind = kind
+  }
 
   function layerColor(layerName) {
     var s = String(layerName || "Lead").toLowerCase()
@@ -65,6 +93,7 @@ Rectangle {
   }
 
   function enterEditMode() {
+    closeMenus()
     draftTitle = String((cardData && cardData.title) || "Vocal & Lyrics Arrangement")
     draftKey = String((cardData && cardData.key) || "Dm")
     draftBpm = Math.round(Number((cardData && cardData.bpm) || 128))
@@ -133,6 +162,7 @@ Rectangle {
   }
 
   function addDraftLine() {
+    closeMenus()
     var next = _draftStore.slice()
     var nextBar = 1
     var lastSec = "Verse 1"
@@ -159,6 +189,7 @@ Rectangle {
   }
 
   function removeDraftLine(idx) {
+    closeMenus()
     if (idx < 0 || idx >= _draftStore.length || _draftStore.length <= 1) return
     var next = _draftStore.slice()
     next.splice(idx, 1)
@@ -168,6 +199,7 @@ Rectangle {
   }
 
   function saveDraft(syncRequested) {
+    closeMenus()
     var payload = buildDraftCard()
     if (!payload.lines || payload.lines.length === 0) return
     saved(payload, Boolean(syncRequested))
@@ -176,35 +208,64 @@ Rectangle {
 
   Layout.fillWidth: true
   Layout.topMargin: 5
-  Layout.preferredHeight: lyrCol.implicitHeight + 16
-  implicitHeight: lyrCol.implicitHeight + 16
-  radius: 8
-  color: Qt.rgba(surfaceColor.r, surfaceColor.g, surfaceColor.b, 0.74)
+  Layout.preferredHeight: lyrCol.implicitHeight + 20
+  implicitHeight: lyrCol.implicitHeight + 20
+  radius: 10
+  z: openMenuRow >= 0 ? 30 : 0
+  color: Qt.rgba(surfaceColor.r, surfaceColor.g, surfaceColor.b, 0.86)
   border.width: 1
   border.color: editMode
-    ? Qt.rgba(editAccentColor.r, editAccentColor.g, editAccentColor.b, 0.58)
+    ? Qt.rgba(editAccentColor.r, editAccentColor.g, editAccentColor.b, 0.62)
     : Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.44)
+
+  Behavior on border.color { ColorAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+  // Subtle top glass specular highlight
+  Rectangle {
+    anchors.top: parent.top
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.leftMargin: 12
+    anchors.rightMargin: 12
+    anchors.topMargin: 1
+    height: 1
+    radius: 1
+    color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.10)
+  }
+
+  // Click-outside dismiss catcher when a dropdown select popover is open
+  MouseArea {
+    visible: lyrCard.openMenuRow >= 0 && lyrCard.openMenuKind.length > 0
+    anchors.fill: parent
+    z: 40
+    onClicked: lyrCard.closeMenus()
+  }
+
+  Keys.onEscapePressed: {
+    if (lyrCard.openMenuRow >= 0) lyrCard.closeMenus()
+  }
 
   ColumnLayout {
     id: lyrCol
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.top: parent.top
-    anchors.margins: 7
-    spacing: 6
+    anchors.margins: 10
+    spacing: 8
 
     // =========================================================================
     // HEADER ROW: Accent Dot + Title + Key/BPM + Play/Stop + Edit/Save + Fold
     // =========================================================================
     RowLayout {
       Layout.fillWidth: true
-      spacing: 5
+      spacing: 6
 
       Rectangle {
-        width: 7
-        height: 7
+        width: 8
+        height: 8
         radius: 4
         color: lyrCard.editMode ? lyrCard.editAccentColor : lyrCard.accentColor
+        Behavior on color { ColorAnimation { duration: 160; easing.type: Easing.OutCubic } }
       }
 
       Text {
@@ -214,41 +275,46 @@ Rectangle {
         text: String((lyrCard.cardData && lyrCard.cardData.title) ? lyrCard.cardData.title : "Vocal & Lyrics Arrangement")
         color: lyrCard.editMode ? lyrCard.editAccentColor : lyrCard.accentColor
         font.family: lyrCard.fontFamily
-        font.pixelSize: lyrCard.captionFontSize
+        font.pixelSize: lyrCard.captionFontSize + 1
         font.bold: true
       }
 
       // Key & BPM pill
       Rectangle {
         visible: !lyrCard.editMode
-        implicitWidth: metaTxt.implicitWidth + 10
-        height: 20
-        radius: 5
+        implicitWidth: metaTxt.implicitWidth + 12
+        height: 24
+        radius: 6
         color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.08)
         border.width: 1
-        border.color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.14)
+        border.color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.16)
         Text {
           id: metaTxt
           anchors.centerIn: parent
           textFormat: Text.PlainText
-          text: Math.round(Number((lyrCard.cardData && lyrCard.cardData.bpm) || 128)) + " · " + String((lyrCard.cardData && lyrCard.cardData.key) || "Dm")
-          color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.78)
+          text: Math.round(Number((lyrCard.cardData && lyrCard.cardData.bpm) || 128)) + " \u00B7 " + String((lyrCard.cardData && lyrCard.cardData.key) || "Dm")
+          color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.88)
           font.family: lyrCard.fontFamily
-          font.pixelSize: 9
+          font.pixelSize: 10
           font.bold: true
         }
       }
 
       // Vocal Melody Sonic Preview Play / Stop Button
       Rectangle {
-        implicitWidth: playAllTxt.implicitWidth + 12
-        height: 20
-        radius: 5
+        id: playAllBtn
+        implicitWidth: playAllTxt.implicitWidth + 14
+        height: 24
+        radius: 6
+        scale: playAllMouse.pressed ? 0.96 : 1.0
         color: lyrCard.isPlayingAll
-          ? Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, 0.28)
+          ? Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, playAllMouse.containsMouse ? 0.36 : 0.26)
           : Qt.rgba(lyrCard.accentColor.r, lyrCard.accentColor.g, lyrCard.accentColor.b, playAllMouse.containsMouse ? 0.30 : 0.18)
         border.width: 1
-        border.color: lyrCard.isPlayingAll ? lyrCard.editAccentColor : lyrCard.accentColor
+        border.color: lyrCard.isPlayingAll ? lyrCard.editAccentColor : Qt.rgba(lyrCard.accentColor.r, lyrCard.accentColor.g, lyrCard.accentColor.b, playAllMouse.containsMouse ? 0.92 : 0.74)
+
+        Behavior on color { ColorAnimation { duration: 130; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
         Text {
           id: playAllTxt
@@ -257,7 +323,7 @@ Rectangle {
           text: lyrCard.isPlayingAll ? "\u25A0 Stop" : "\u25B6 Play"
           color: lyrCard.isPlayingAll ? lyrCard.editAccentColor : lyrCard.accentColor
           font.family: lyrCard.fontFamily
-          font.pixelSize: 9
+          font.pixelSize: 10
           font.bold: true
         }
         MouseArea {
@@ -265,9 +331,10 @@ Rectangle {
           anchors.fill: parent
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onEntered: lyrCard.tooltipRequested(parent, lyrCard.isPlayingAll ? "Stop vocal melody preview" : "Play vocal melody + chord bed + beat pocket preview")
-          onExited: lyrCard.tooltipDismissed(parent)
+          onEntered: lyrCard.tooltipRequested(playAllBtn, lyrCard.isPlayingAll ? "Stop vocal melody preview" : "Play vocal melody + chord bed + beat pocket preview")
+          onExited: lyrCard.tooltipDismissed(playAllBtn)
           onClicked: {
+            lyrCard.closeMenus()
             if (lyrCard.isPlayingAll) {
               lyrCard.stopRequested()
             } else {
@@ -280,25 +347,30 @@ Rectangle {
 
       // Edit / Save Button
       Rectangle {
-        implicitWidth: editBtnTxt.implicitWidth + 12
-        height: 20
-        radius: 5
+        id: editBtn
+        implicitWidth: editBtnTxt.implicitWidth + 14
+        height: 24
+        radius: 6
+        scale: editBtnMouse.pressed ? 0.96 : 1.0
         color: lyrCard.editMode
           ? Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, editBtnMouse.containsMouse ? 0.34 : 0.22)
           : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, editBtnMouse.containsMouse ? 0.18 : 0.09)
         border.width: 1
         border.color: lyrCard.editMode
           ? lyrCard.editAccentColor
-          : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.20)
+          : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, editBtnMouse.containsMouse ? 0.34 : 0.20)
+
+        Behavior on color { ColorAnimation { duration: 130; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
         Text {
           id: editBtnTxt
           anchors.centerIn: parent
           textFormat: Text.PlainText
           text: lyrCard.editMode ? "\u2713 Save" : "\u270E Edit"
-          color: lyrCard.editMode ? lyrCard.editAccentColor : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.88)
+          color: lyrCard.editMode ? lyrCard.editAccentColor : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.92)
           font.family: lyrCard.fontFamily
-          font.pixelSize: 9
+          font.pixelSize: 10
           font.bold: true
         }
         MouseArea {
@@ -306,8 +378,8 @@ Rectangle {
           anchors.fill: parent
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onEntered: lyrCard.tooltipRequested(parent, lyrCard.editMode ? "Save edited lyrics, bar timing & melody notes" : "Edit lyrics, bar placement, layers & melody notes")
-          onExited: lyrCard.tooltipDismissed(parent)
+          onEntered: lyrCard.tooltipRequested(editBtn, lyrCard.editMode ? "Save edited lyrics, bar timing & melody notes" : "Edit lyrics, bar placement, layers & melody notes")
+          onExited: lyrCard.tooltipDismissed(editBtn)
           onClicked: {
             if (lyrCard.editMode) lyrCard.saveDraft(false)
             else lyrCard.enterEditMode()
@@ -317,26 +389,37 @@ Rectangle {
 
       // Collapse / Expand Toggle
       Rectangle {
-        width: 20
-        height: 20
-        radius: 5
-        color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, foldMouse.containsMouse ? 0.16 : 0.07)
+        id: foldBtn
+        width: 24
+        height: 24
+        radius: 6
+        scale: foldMouse.pressed ? 0.94 : 1.0
+        color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, foldMouse.containsMouse ? 0.16 : 0.08)
+        border.width: 1
+        border.color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, foldMouse.containsMouse ? 0.24 : 0.12)
+
+        Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
+
         Text {
           anchors.centerIn: parent
           textFormat: Text.PlainText
-          text: lyrCard.expanded ? "\u25BE" : "\u25B8"
-          color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.72)
+          text: "\u25BE"
+          color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.84)
           font.family: lyrCard.fontFamily
           font.pixelSize: 11
+          rotation: lyrCard.expanded ? 0 : -90
+          Behavior on rotation { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
         }
         MouseArea {
           id: foldMouse
           anchors.fill: parent
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onEntered: lyrCard.tooltipRequested(parent, lyrCard.expanded ? "Collapse vocal timeline" : "Expand vocal timeline")
-          onExited: lyrCard.tooltipDismissed(parent)
+          onEntered: lyrCard.tooltipRequested(foldBtn, lyrCard.expanded ? "Collapse vocal timeline" : "Expand vocal timeline")
+          onExited: lyrCard.tooltipDismissed(foldBtn)
           onClicked: {
+            lyrCard.closeMenus()
             if (lyrCard.editMode) lyrCard.editMode = false
             lyrCard.expanded = !lyrCard.expanded
           }
@@ -348,9 +431,12 @@ Rectangle {
     // VIEW MODE: PER-BAR VISUAL VOCAL TIMELINE + BEAT GRID + PITCH CONTOUR
     // =========================================================================
     ColumnLayout {
-      visible: lyrCard.expanded && !lyrCard.editMode && lyrCard.lineList.length > 0
+      visible: opacity > 0.01 && !lyrCard.editMode && lyrCard.lineList.length > 0
+      opacity: (lyrCard.expanded && !lyrCard.editMode) ? 1.0 : 0.0
       Layout.fillWidth: true
-      spacing: 5
+      spacing: 7
+
+      Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
       Repeater {
         model: lyrCard.lineList
@@ -368,22 +454,22 @@ Rectangle {
           readonly property bool isLinePlaying: lyrCard.playingLineIndex === index
 
           Layout.fillWidth: true
-          spacing: 4
+          spacing: 5
 
           // Section Divider Header
           RowLayout {
             visible: lineWrap.showSecHeader
             Layout.fillWidth: true
             Layout.topMargin: lineWrap.index > 0 ? 4 : 0
-            spacing: 6
+            spacing: 7
 
             Rectangle {
-              implicitWidth: secTxt.implicitWidth + 10
-              height: 16
-              radius: 4
-              color: Qt.rgba(lineWrap.lCol.r, lineWrap.lCol.g, lineWrap.lCol.b, 0.20)
+              implicitWidth: secTxt.implicitWidth + 12
+              height: 18
+              radius: 5
+              color: Qt.rgba(lineWrap.lCol.r, lineWrap.lCol.g, lineWrap.lCol.b, 0.22)
               border.width: 1
-              border.color: Qt.rgba(lineWrap.lCol.r, lineWrap.lCol.g, lineWrap.lCol.b, 0.45)
+              border.color: Qt.rgba(lineWrap.lCol.r, lineWrap.lCol.g, lineWrap.lCol.b, 0.48)
               Text {
                 id: secTxt
                 anchors.centerIn: parent
@@ -392,6 +478,7 @@ Rectangle {
                 color: lineWrap.lCol
                 font.family: lyrCard.fontFamily
                 font.pixelSize: 9
+                font.letterSpacing: 0.6
                 font.bold: true
               }
             }
@@ -402,9 +489,9 @@ Rectangle {
               elide: Text.ElideRight
               textFormat: Text.PlainText
               text: String(lineWrap.modelData.delivery || "")
-              color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.56)
+              color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.66)
               font.family: lyrCard.fontFamily
-              font.pixelSize: 9
+              font.pixelSize: 10
               font.italic: true
             }
           }
@@ -413,16 +500,19 @@ Rectangle {
           Rectangle {
             id: phraseBox
             Layout.fillWidth: true
-            Layout.preferredHeight: phraseCol.implicitHeight + 12
-            implicitHeight: phraseCol.implicitHeight + 12
-            radius: 7
+            Layout.preferredHeight: phraseCol.implicitHeight + 16
+            implicitHeight: phraseCol.implicitHeight + 16
+            radius: 8
             color: lineWrap.isLinePlaying
               ? Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, 0.14)
-              : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, phraseHover.containsMouse ? 0.09 : 0.05)
+              : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, phraseHover.containsMouse ? 0.095 : 0.055)
             border.width: lineWrap.isLinePlaying ? 1.4 : 1
             border.color: lineWrap.isLinePlaying
               ? lyrCard.editAccentColor
-              : Qt.rgba(lineWrap.lCol.r, lineWrap.lCol.g, lineWrap.lCol.b, phraseHover.containsMouse ? 0.52 : 0.24)
+              : Qt.rgba(lineWrap.lCol.r, lineWrap.lCol.g, lineWrap.lCol.b, phraseHover.containsMouse ? 0.56 : 0.26)
+
+            Behavior on color { ColorAnimation { duration: 140; easing.type: Easing.OutCubic } }
+            Behavior on border.color { ColorAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
             MouseArea {
               id: phraseHover
@@ -437,21 +527,24 @@ Rectangle {
               anchors.left: parent.left
               anchors.right: parent.right
               anchors.top: parent.top
-              anchors.margins: 6
-              spacing: 4
+              anchors.margins: 8
+              spacing: 5
 
               // Top Row: Bar Range Cue Pill + Layer Badge + Single-Line Play Button
               RowLayout {
                 Layout.fillWidth: true
-                spacing: 5
+                spacing: 6
 
                 Rectangle {
-                  implicitWidth: barLbl.implicitWidth + 10
-                  height: 18
-                  radius: 4
-                  color: Qt.rgba(lineWrap.lCol.r, lineWrap.lCol.g, lineWrap.lCol.b, barMouse.containsMouse ? 0.34 : 0.18)
+                  implicitWidth: barLbl.implicitWidth + 12
+                  height: 20
+                  radius: 5
+                  scale: barMouse.pressed ? 0.96 : 1.0
+                  color: Qt.rgba(lineWrap.lCol.r, lineWrap.lCol.g, lineWrap.lCol.b, barMouse.containsMouse ? 0.34 : 0.20)
                   border.width: 1
-                  border.color: Qt.rgba(lineWrap.lCol.r, lineWrap.lCol.g, lineWrap.lCol.b, 0.55)
+                  border.color: Qt.rgba(lineWrap.lCol.r, lineWrap.lCol.g, lineWrap.lCol.b, 0.58)
+                  Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                  Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
                   Text {
                     id: barLbl
                     anchors.centerIn: parent
@@ -474,12 +567,12 @@ Rectangle {
                 }
 
                 Rectangle {
-                  implicitWidth: layLbl.implicitWidth + 10
-                  height: 18
-                  radius: 4
+                  implicitWidth: layLbl.implicitWidth + 12
+                  height: 20
+                  radius: 5
                   color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.08)
                   border.width: 1
-                  border.color: Qt.rgba(lineWrap.lCol.r, lineWrap.lCol.g, lineWrap.lCol.b, 0.35)
+                  border.color: Qt.rgba(lineWrap.lCol.r, lineWrap.lCol.g, lineWrap.lCol.b, 0.38)
                   Text {
                     id: layLbl
                     anchors.centerIn: parent
@@ -495,16 +588,19 @@ Rectangle {
                 Item { Layout.fillWidth: true }
 
                 Rectangle {
-                  implicitWidth: lnPlayTxt.implicitWidth + 10
-                  height: 18
-                  radius: 4
+                  implicitWidth: lnPlayTxt.implicitWidth + 12
+                  height: 20
+                  radius: 5
+                  scale: lnPlayMouse.pressed ? 0.94 : 1.0
                   color: lineWrap.isLinePlaying
                     ? Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, 0.30)
                     : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, lnPlayMouse.containsMouse ? 0.18 : 0.08)
                   border.width: 1
                   border.color: lineWrap.isLinePlaying
                     ? lyrCard.editAccentColor
-                    : Qt.rgba(lineWrap.lCol.r, lineWrap.lCol.g, lineWrap.lCol.b, 0.35)
+                    : Qt.rgba(lineWrap.lCol.r, lineWrap.lCol.g, lineWrap.lCol.b, lnPlayMouse.containsMouse ? 0.65 : 0.38)
+                  Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                  Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
                   Text {
                     id: lnPlayTxt
                     anchors.centerIn: parent
@@ -540,15 +636,15 @@ Rectangle {
                 font.family: lyrCard.fontFamily
                 font.pixelSize: lyrCard.bodyFontSize
                 font.bold: true
-                lineHeight: 1.22
+                lineHeight: 1.24
               }
 
               // Per-Bar Beat Grid & Vocal Pitch Contour Visualizer
               Canvas {
                 id: contourCanvas
                 Layout.fillWidth: true
-                Layout.preferredHeight: 42
-                implicitHeight: 42
+                Layout.preferredHeight: 50
+                implicitHeight: 50
                 property var lineObj: lineWrap.modelData
                 property color accent: lineWrap.lCol
                 onLineObjChanged: requestPaint()
@@ -570,12 +666,12 @@ Rectangle {
 
                   var padL = 4
                   var padR = 6
-                  var topY = 14
+                  var topY = 18
                   var botY = height - 5
                   var gridW = Math.max(20, width - padL - padR)
-                  var gridH = Math.max(14, botY - topY)
+                  var gridH = Math.max(16, botY - topY)
 
-                  ctx.fillStyle = "rgba(15,23,42,0.52)"
+                  ctx.fillStyle = "rgba(15,23,42,0.58)"
                   ctx.fillRect(padL, topY - 2, gridW, gridH + 4)
 
                   // Barlines & Beat ticks
@@ -584,7 +680,7 @@ Rectangle {
                     var bx = padL + (b / totalBeats) * gridW
                     if (bx > padL + gridW + 1) break
                     var isBarLine = (b % 4 === 0)
-                    ctx.strokeStyle = isBarLine ? "rgba(248,250,252,0.28)" : "rgba(248,250,252,0.09)"
+                    ctx.strokeStyle = isBarLine ? "rgba(248,250,252,0.30)" : "rgba(248,250,252,0.10)"
                     ctx.lineWidth = isBarLine ? 1.2 : 1.0
                     ctx.beginPath()
                     ctx.moveTo(bx, topY - 2)
@@ -592,10 +688,10 @@ Rectangle {
                     ctx.stroke()
 
                     if (isBarLine && b < intBars * 4) {
-                      ctx.font = "700 8px monospace"
+                      ctx.font = "700 8.5px monospace"
                       ctx.textAlign = "left"
-                      ctx.fillStyle = "rgba(248,250,252,0.45)"
-                      ctx.fillText("BAR " + (startBar + Math.floor(b / 4)), bx + 3, 9)
+                      ctx.fillStyle = "rgba(248,250,252,0.58)"
+                      ctx.fillText("BAR " + (startBar + Math.floor(b / 4)), bx + 3, 11)
                     }
                   }
 
@@ -619,13 +715,13 @@ Rectangle {
                     var nextB = (ni + 1 < beats.length) ? Number(beats[ni + 1]) : Math.min(totalBeats, bOff + (totalBeats / midis.length) * 0.85)
                     var durB = Math.max(0.4, Math.min(2.2, nextB - bOff - 0.12))
                     var nx = padL + (bOff / totalBeats) * gridW
-                    var nw = Math.max(10, (durB / totalBeats) * gridW)
+                    var nw = Math.max(12, (durB / totalBeats) * gridW)
                     var normP = (Number(midis[ni]) - minM) / Math.max(1, (maxM - minM))
-                    var ny = botY - 5 - normP * (gridH - 15)
+                    var ny = botY - 5 - normP * (gridH - 18)
                     pts.push({ x: nx, w: nw, y: ny, label: (ni < notes.length) ? String(notes[ni]) : "" })
                   }
 
-                  ctx.strokeStyle = Qt.rgba(accent.r, accent.g, accent.b, 0.55)
+                  ctx.strokeStyle = Qt.rgba(accent.r, accent.g, accent.b, 0.58)
                   ctx.lineWidth = 1.6
                   ctx.beginPath()
                   for (var ci = 0; ci < pts.length; ci++) {
@@ -638,16 +734,17 @@ Rectangle {
 
                   for (var pi = 0; pi < pts.length; pi++) {
                     var p = pts[pi]
-                    ctx.fillStyle = Qt.rgba(accent.r, accent.g, accent.b, 0.86)
-                    ctx.fillRect(p.x, p.y - 3.5, Math.min(p.w, padL + gridW - p.x), 7)
+                    var barW = Math.min(p.w, padL + gridW - p.x)
+                    ctx.fillStyle = Qt.rgba(accent.r, accent.g, accent.b, 0.88)
+                    ctx.fillRect(p.x, p.y - 3.5, barW, 7)
                     ctx.fillStyle = "#FFFFFF"
                     ctx.fillRect(p.x, p.y - 3.5, 2.5, 7)
 
                     if (p.label && p.w >= 14) {
-                      ctx.font = "700 8px monospace"
+                      ctx.font = "700 8.5px monospace"
                       ctx.textAlign = "left"
-                      ctx.fillStyle = "rgba(248,250,252,0.88)"
-                      ctx.fillText(p.label, p.x + 3, Math.max(19, p.y - 5))
+                      ctx.fillStyle = "rgba(248,250,252,0.92)"
+                      ctx.fillText(p.label, p.x + 3, Math.max(topY + 8, p.y - 5))
                     }
                   }
                 }
@@ -662,32 +759,36 @@ Rectangle {
     // INLINE EDIT MODE: EDIT LYRICS, BARS, LAYERS, MELODY NOTES & AUDITION
     // =========================================================================
     ColumnLayout {
-      visible: lyrCard.expanded && lyrCard.editMode
+      visible: opacity > 0.01 && lyrCard.editMode
+      opacity: (lyrCard.expanded && lyrCard.editMode) ? 1.0 : 0.0
       Layout.fillWidth: true
-      spacing: 6
+      spacing: 7
+
+      Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
       RowLayout {
         Layout.fillWidth: true
-        spacing: 5
+        spacing: 6
 
         Rectangle {
           Layout.fillWidth: true
-          height: 24
-          radius: 5
+          height: 26
+          radius: 6
           color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.08)
           border.width: 1
-          border.color: titleEdit.activeFocus ? lyrCard.editAccentColor : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.18)
+          border.color: titleEdit.activeFocus ? lyrCard.editAccentColor : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.20)
+          Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
           TextInput {
             id: titleEdit
             anchors.fill: parent
-            anchors.leftMargin: 6
-            anchors.rightMargin: 6
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
             verticalAlignment: Text.AlignVCenter
             text: lyrCard.draftTitle
             color: lyrCard.textColor
             selectionColor: lyrCard.editAccentColor
             font.family: lyrCard.fontFamily
-            font.pixelSize: 10
+            font.pixelSize: 11
             font.bold: true
             clip: true
             onTextEdited: lyrCard.draftTitle = text
@@ -695,12 +796,13 @@ Rectangle {
         }
 
         Rectangle {
-          width: 44
-          height: 24
-          radius: 5
+          width: 48
+          height: 26
+          radius: 6
           color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.08)
           border.width: 1
-          border.color: keyEdit.activeFocus ? lyrCard.editAccentColor : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.18)
+          border.color: keyEdit.activeFocus ? lyrCard.editAccentColor : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.20)
+          Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
           TextInput {
             id: keyEdit
             anchors.fill: parent
@@ -709,7 +811,7 @@ Rectangle {
             text: lyrCard.draftKey
             color: lyrCard.accentColor
             font.family: lyrCard.fontFamily
-            font.pixelSize: 10
+            font.pixelSize: 11
             font.bold: true
             onTextEdited: lyrCard.draftKey = text
           }
@@ -724,135 +826,202 @@ Rectangle {
           required property var modelData
           required property int index
           readonly property color lCol: lyrCard.layerColor(modelData.layer)
+          readonly property bool barsOpen: lyrCard.openMenuRow === index && lyrCard.openMenuKind === "bars"
+          readonly property bool layerOpen: lyrCard.openMenuRow === index && lyrCard.openMenuKind === "layer"
 
           Layout.fillWidth: true
-          Layout.preferredHeight: editRowCol.implicitHeight + 12
-          implicitHeight: editRowCol.implicitHeight + 12
-          radius: 7
+          Layout.preferredHeight: editRowCol.implicitHeight + 16
+          implicitHeight: editRowCol.implicitHeight + 16
+          radius: 8
           color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.06)
           border.width: 1
-          border.color: Qt.rgba(lCol.r, lCol.g, lCol.b, 0.36)
+          border.color: Qt.rgba(lCol.r, lCol.g, lCol.b, 0.40)
 
           ColumnLayout {
             id: editRowCol
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.margins: 6
-            spacing: 5
+            anchors.margins: 8
+            spacing: 6
 
             RowLayout {
               Layout.fillWidth: true
-              spacing: 4
+              spacing: 5
 
+              // Unified Bar Start Stepper (- | B1-2 | +)
               Rectangle {
-                width: 18
-                height: 20
-                radius: 4
-                color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.10)
-                Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: "-"; color: lyrCard.textColor; font.family: lyrCard.fontFamily; font.pixelSize: 11; font.bold: true }
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: lyrCard.updateDraftField(editRowCard.index, "bar", Math.max(1, Number(editRowCard.modelData.bar) - 1))
-                }
-              }
-
-              Text {
-                textFormat: Text.PlainText
-                text: lyrCard.barRangeLabel(editRowCard.modelData.bar, editRowCard.modelData.bars)
-                color: "#FFFFFF"
-                font.family: lyrCard.fontFamily
-                font.pixelSize: 9
-                font.bold: true
-              }
-
-              Rectangle {
-                width: 18
-                height: 20
-                radius: 4
-                color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.10)
-                Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: "+"; color: lyrCard.textColor; font.family: lyrCard.fontFamily; font.pixelSize: 11; font.bold: true }
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: lyrCard.updateDraftField(editRowCard.index, "bar", Math.min(200, Number(editRowCard.modelData.bar) + 1))
-                }
-              }
-
-              Rectangle {
-                implicitWidth: spanTxt.implicitWidth + 8
-                height: 20
-                radius: 4
-                color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.10)
+                implicitWidth: barStepRow.implicitWidth + 4
+                height: 22
+                radius: 5
+                color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.08)
                 border.width: 1
                 border.color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.16)
-                Text {
-                  id: spanTxt
+
+                Row {
+                  id: barStepRow
                   anchors.centerIn: parent
-                  textFormat: Text.PlainText
-                  text: Math.round(Number(editRowCard.modelData.bars) || 2) + "b"
-                  color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.85)
-                  font.family: lyrCard.fontFamily
-                  font.pixelSize: 9
-                  font.bold: true
-                }
-                MouseArea {
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  cursorShape: Qt.PointingHandCursor
-                  onEntered: lyrCard.tooltipRequested(parent, "Cycle line length (1, 2, or 4 bars)")
-                  onExited: lyrCard.tooltipDismissed(parent)
-                  onClicked: {
-                    var cur = Math.round(Number(editRowCard.modelData.bars) || 2)
-                    var nxt = cur === 1 ? 2 : (cur === 2 ? 4 : 1)
-                    lyrCard.updateDraftField(editRowCard.index, "bars", nxt)
+                  spacing: 4
+
+                  Rectangle {
+                    width: 18
+                    height: 18
+                    radius: 4
+                    color: decMouse.containsMouse ? Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.16) : "transparent"
+                    Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: "\u2212"; color: lyrCard.textColor; font.family: lyrCard.fontFamily; font.pixelSize: 11; font.bold: true }
+                    MouseArea {
+                      id: decMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: lyrCard.updateDraftField(editRowCard.index, "bar", Math.max(1, Number(editRowCard.modelData.bar) - 1))
+                    }
+                  }
+
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: lyrCard.barRangeLabel(editRowCard.modelData.bar, editRowCard.modelData.bars)
+                    color: "#FFFFFF"
+                    font.family: lyrCard.fontFamily
+                    font.pixelSize: 10
+                    font.bold: true
+                  }
+
+                  Rectangle {
+                    width: 18
+                    height: 18
+                    radius: 4
+                    color: incMouse.containsMouse ? Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.16) : "transparent"
+                    Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: "+"; color: lyrCard.textColor; font.family: lyrCard.fontFamily; font.pixelSize: 11; font.bold: true }
+                    MouseArea {
+                      id: incMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: lyrCard.updateDraftField(editRowCard.index, "bar", Math.min(200, Number(editRowCard.modelData.bar) + 1))
+                    }
                   }
                 }
               }
 
+              // Apple-style Dropdown Select for Bar Length (1, 2, 4 bars)
               Rectangle {
-                implicitWidth: edLayTxt.implicitWidth + 10
-                height: 20
-                radius: 4
-                color: Qt.rgba(editRowCard.lCol.r, editRowCard.lCol.g, editRowCard.lCol.b, 0.22)
+                id: spanSelectBtn
+                implicitWidth: spanRow.implicitWidth + 12
+                height: 22
+                radius: 5
+                scale: spanMouse.pressed ? 0.96 : 1.0
+                color: editRowCard.barsOpen
+                  ? Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, 0.22)
+                  : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, spanMouse.containsMouse ? 0.15 : 0.09)
                 border.width: 1
-                border.color: Qt.rgba(editRowCard.lCol.r, editRowCard.lCol.g, editRowCard.lCol.b, 0.55)
-                Text {
-                  id: edLayTxt
+                border.color: editRowCard.barsOpen
+                  ? lyrCard.editAccentColor
+                  : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, spanMouse.containsMouse ? 0.30 : 0.18)
+
+                Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
+
+                Row {
+                  id: spanRow
                   anchors.centerIn: parent
-                  textFormat: Text.PlainText
-                  text: String(editRowCard.modelData.layer || "Lead")
-                  color: editRowCard.lCol
-                  font.family: lyrCard.fontFamily
-                  font.pixelSize: 9
-                  font.bold: true
+                  spacing: 4
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: Math.round(Number(editRowCard.modelData.bars) || 2) + "b"
+                    color: editRowCard.barsOpen ? lyrCard.editAccentColor : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.90)
+                    font.family: lyrCard.fontFamily
+                    font.pixelSize: 10
+                    font.bold: true
+                  }
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: "\u25BE"
+                    color: editRowCard.barsOpen ? lyrCard.editAccentColor : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.75)
+                    font.family: lyrCard.fontFamily
+                    font.pixelSize: 11
+                    rotation: editRowCard.barsOpen ? 180 : 0
+                    Behavior on rotation { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                  }
                 }
                 MouseArea {
+                  id: spanMouse
                   anchors.fill: parent
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
-                  onEntered: lyrCard.tooltipRequested(parent, "Cycle vocal layer (Lead / Double L/R / Harmony / Whisper / Falsetto / Chop)")
-                  onExited: lyrCard.tooltipDismissed(parent)
-                  onClicked: {
-                    var opts = lyrCard.layerOptions
-                    var curIdx = opts.indexOf(String(editRowCard.modelData.layer || "Lead"))
-                    lyrCard.updateDraftField(editRowCard.index, "layer", opts[(curIdx + 1) % opts.length])
+                  onEntered: lyrCard.tooltipRequested(spanSelectBtn, "Select line length (1, 2, or 4 bars)")
+                  onExited: lyrCard.tooltipDismissed(spanSelectBtn)
+                  onClicked: lyrCard.toggleRowMenu(editRowCard.index, "bars", spanSelectBtn)
+                }
+              }
+
+              // Apple-style Dropdown Select for Vocal Layer
+              Rectangle {
+                id: layerSelectBtn
+                implicitWidth: edLayRow.implicitWidth + 12
+                height: 22
+                radius: 5
+                scale: layerMouse.pressed ? 0.96 : 1.0
+                color: Qt.rgba(editRowCard.lCol.r, editRowCard.lCol.g, editRowCard.lCol.b, editRowCard.layerOpen ? 0.30 : (layerMouse.containsMouse ? 0.26 : 0.18))
+                border.width: 1
+                border.color: Qt.rgba(editRowCard.lCol.r, editRowCard.lCol.g, editRowCard.lCol.b, editRowCard.layerOpen ? 0.88 : 0.56)
+
+                Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
+
+                Row {
+                  id: edLayRow
+                  anchors.centerIn: parent
+                  spacing: 5
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: String(editRowCard.modelData.layer || "Lead")
+                    color: editRowCard.lCol
+                    font.family: lyrCard.fontFamily
+                    font.pixelSize: 10
+                    font.bold: true
                   }
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: "\u25BE"
+                    color: editRowCard.lCol
+                    font.family: lyrCard.fontFamily
+                    font.pixelSize: 11
+                    rotation: editRowCard.layerOpen ? 180 : 0
+                    Behavior on rotation { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                  }
+                }
+                MouseArea {
+                  id: layerMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onEntered: lyrCard.tooltipRequested(layerSelectBtn, "Select vocal layer")
+                  onExited: lyrCard.tooltipDismissed(layerSelectBtn)
+                  onClicked: lyrCard.toggleRowMenu(editRowCard.index, "layer", layerSelectBtn)
                 }
               }
 
               Item { Layout.fillWidth: true }
 
               Rectangle {
-                width: 20
-                height: 20
-                radius: 4
-                color: Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, 0.18)
+                width: 22
+                height: 22
+                radius: 5
+                scale: prevEditMouse.pressed ? 0.94 : 1.0
+                color: Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, prevEditMouse.containsMouse ? 0.28 : 0.18)
                 border.width: 1
-                border.color: Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, 0.45)
+                border.color: Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, 0.50)
+                Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
                 Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: "\u25B6"; color: lyrCard.editAccentColor; font.family: lyrCard.fontFamily; font.pixelSize: 9 }
                 MouseArea {
+                  id: prevEditMouse
                   anchors.fill: parent
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
@@ -864,13 +1033,20 @@ Rectangle {
 
               Rectangle {
                 visible: lyrCard.draftLines.length > 1
-                width: 20
-                height: 20
-                radius: 4
-                color: Qt.rgba(lyrCard.accentColor.r, lyrCard.accentColor.g, lyrCard.accentColor.b, 0.16)
+                width: 22
+                height: 22
+                radius: 5
+                scale: delMouse.pressed ? 0.94 : 1.0
+                color: Qt.rgba(lyrCard.accentColor.r, lyrCard.accentColor.g, lyrCard.accentColor.b, delMouse.containsMouse ? 0.28 : 0.16)
+                border.width: 1
+                border.color: Qt.rgba(lyrCard.accentColor.r, lyrCard.accentColor.g, lyrCard.accentColor.b, delMouse.containsMouse ? 0.65 : 0.34)
+                Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
                 Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: "\u00D7"; color: lyrCard.accentColor; font.family: lyrCard.fontFamily; font.pixelSize: 12; font.bold: true }
                 MouseArea {
+                  id: delMouse
                   anchors.fill: parent
+                  hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
                   onClicked: lyrCard.removeDraftLine(editRowCard.index)
                 }
@@ -879,16 +1055,17 @@ Rectangle {
 
             Rectangle {
               Layout.fillWidth: true
-              height: 26
-              radius: 5
-              color: Qt.rgba(lyrCard.surfaceColor.r, lyrCard.surfaceColor.g, lyrCard.surfaceColor.b, 0.78)
+              height: 28
+              radius: 6
+              color: Qt.rgba(lyrCard.surfaceColor.r, lyrCard.surfaceColor.g, lyrCard.surfaceColor.b, 0.80)
               border.width: 1
-              border.color: lyricInput.activeFocus ? lyrCard.editAccentColor : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.20)
+              border.color: lyricInput.activeFocus ? lyrCard.editAccentColor : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.22)
+              Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
               TextInput {
                 id: lyricInput
                 anchors.fill: parent
-                anchors.leftMargin: 7
-                anchors.rightMargin: 7
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
                 verticalAlignment: Text.AlignVCenter
                 text: String(editRowCard.modelData.lyric || "")
                 color: "#FFFFFF"
@@ -902,25 +1079,26 @@ Rectangle {
 
             RowLayout {
               Layout.fillWidth: true
-              spacing: 5
+              spacing: 6
 
               Rectangle {
-                width: 78
-                height: 22
-                radius: 4
-                color: Qt.rgba(lyrCard.surfaceColor.r, lyrCard.surfaceColor.g, lyrCard.surfaceColor.b, 0.65)
+                width: 82
+                height: 24
+                radius: 5
+                color: Qt.rgba(lyrCard.surfaceColor.r, lyrCard.surfaceColor.g, lyrCard.surfaceColor.b, 0.68)
                 border.width: 1
-                border.color: secInput.activeFocus ? lyrCard.editAccentColor : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.16)
+                border.color: secInput.activeFocus ? lyrCard.editAccentColor : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.18)
+                Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
                 TextInput {
                   id: secInput
                   anchors.fill: parent
-                  anchors.leftMargin: 5
-                  anchors.rightMargin: 5
+                  anchors.leftMargin: 6
+                  anchors.rightMargin: 6
                   verticalAlignment: Text.AlignVCenter
                   text: String(editRowCard.modelData.section || "Verse 1")
-                  color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.82)
+                  color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.88)
                   font.family: lyrCard.fontFamily
-                  font.pixelSize: 9
+                  font.pixelSize: 10
                   clip: true
                   onTextEdited: lyrCard.setDraftText(editRowCard.index, "section", text)
                 }
@@ -928,34 +1106,35 @@ Rectangle {
 
               Rectangle {
                 Layout.fillWidth: true
-                height: 22
-                radius: 4
-                color: Qt.rgba(lyrCard.surfaceColor.r, lyrCard.surfaceColor.g, lyrCard.surfaceColor.b, 0.65)
+                height: 24
+                radius: 5
+                color: Qt.rgba(lyrCard.surfaceColor.r, lyrCard.surfaceColor.g, lyrCard.surfaceColor.b, 0.68)
                 border.width: 1
-                border.color: notesInput.activeFocus ? lyrCard.editAccentColor : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.16)
+                border.color: notesInput.activeFocus ? lyrCard.editAccentColor : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.18)
+                Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
                 TextInput {
                   id: notesInput
                   anchors.fill: parent
-                  anchors.leftMargin: 6
-                  anchors.rightMargin: 6
+                  anchors.leftMargin: 7
+                  anchors.rightMargin: 7
                   verticalAlignment: Text.AlignVCenter
                   text: String(editRowCard.modelData.notesText || "")
                   color: lyrCard.editAccentColor
                   font.family: lyrCard.fontFamily
-                  font.pixelSize: 9
+                  font.pixelSize: 10
                   clip: true
                   onTextEdited: lyrCard.setDraftText(editRowCard.index, "notesText", text)
                 }
                 Text {
                   visible: notesInput.text.length === 0
                   anchors.fill: parent
-                  anchors.leftMargin: 6
+                  anchors.leftMargin: 7
                   verticalAlignment: Text.AlignVCenter
                   textFormat: Text.PlainText
                   text: "Notes (auto if blank, e.g. D4 F4 G4 A4)"
-                  color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.34)
+                  color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.48)
                   font.family: lyrCard.fontFamily
-                  font.pixelSize: 9
+                  font.pixelSize: 10
                 }
               }
             }
@@ -966,18 +1145,23 @@ Rectangle {
       // Bottom Edit Action Bar: + Line | Cancel | Save | Save & Sync
       RowLayout {
         Layout.fillWidth: true
-        spacing: 5
+        spacing: 6
 
         Rectangle {
-          implicitWidth: addLnTxt.implicitWidth + 12
-          height: 24
-          radius: 5
-          color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.10)
+          implicitWidth: addLnTxt.implicitWidth + 14
+          height: 26
+          radius: 6
+          scale: addLnMouse.pressed ? 0.96 : 1.0
+          color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, addLnMouse.containsMouse ? 0.16 : 0.10)
           border.width: 1
-          border.color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.22)
-          Text { id: addLnTxt; anchors.centerIn: parent; textFormat: Text.PlainText; text: "+ Line"; color: lyrCard.textColor; font.family: lyrCard.fontFamily; font.pixelSize: 9; font.bold: true }
+          border.color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.24)
+          Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+          Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
+          Text { id: addLnTxt; anchors.centerIn: parent; textFormat: Text.PlainText; text: "+ Line"; color: lyrCard.textColor; font.family: lyrCard.fontFamily; font.pixelSize: 10; font.bold: true }
           MouseArea {
+            id: addLnMouse
             anchors.fill: parent
+            hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: lyrCard.addDraftLine()
           }
@@ -986,28 +1170,43 @@ Rectangle {
         Item { Layout.fillWidth: true }
 
         Rectangle {
-          implicitWidth: cancelTxt.implicitWidth + 12
-          height: 24
-          radius: 5
-          color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.08)
-          Text { id: cancelTxt; anchors.centerIn: parent; textFormat: Text.PlainText; text: "Cancel"; color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.72); font.family: lyrCard.fontFamily; font.pixelSize: 9; font.bold: true }
+          implicitWidth: cancelTxt.implicitWidth + 14
+          height: 26
+          radius: 6
+          scale: cancelMouse.pressed ? 0.96 : 1.0
+          color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, cancelMouse.containsMouse ? 0.14 : 0.08)
+          border.width: 1
+          border.color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.16)
+          Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+          Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
+          Text { id: cancelTxt; anchors.centerIn: parent; textFormat: Text.PlainText; text: "Cancel"; color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.80); font.family: lyrCard.fontFamily; font.pixelSize: 10; font.bold: true }
           MouseArea {
+            id: cancelMouse
             anchors.fill: parent
+            hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: lyrCard.editMode = false
+            onClicked: {
+              lyrCard.closeMenus()
+              lyrCard.editMode = false
+            }
           }
         }
 
         Rectangle {
-          implicitWidth: saveOnlyTxt.implicitWidth + 12
-          height: 24
-          radius: 5
-          color: Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, 0.22)
+          implicitWidth: saveOnlyTxt.implicitWidth + 14
+          height: 26
+          radius: 6
+          scale: saveOnlyMouse.pressed ? 0.96 : 1.0
+          color: Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, saveOnlyMouse.containsMouse ? 0.32 : 0.22)
           border.width: 1
           border.color: lyrCard.editAccentColor
-          Text { id: saveOnlyTxt; anchors.centerIn: parent; textFormat: Text.PlainText; text: "\u2713 Save"; color: lyrCard.editAccentColor; font.family: lyrCard.fontFamily; font.pixelSize: 9; font.bold: true }
+          Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+          Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
+          Text { id: saveOnlyTxt; anchors.centerIn: parent; textFormat: Text.PlainText; text: "\u2713 Save"; color: lyrCard.editAccentColor; font.family: lyrCard.fontFamily; font.pixelSize: 10; font.bold: true }
           MouseArea {
+            id: saveOnlyMouse
             anchors.fill: parent
+            hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: lyrCard.saveDraft(false)
           }
@@ -1015,20 +1214,203 @@ Rectangle {
 
         Rectangle {
           visible: lyrCard.showSyncButton
-          implicitWidth: syncBtnTxt.implicitWidth + 12
-          height: 24
-          radius: 5
-          color: Qt.rgba(lyrCard.accentColor.r, lyrCard.accentColor.g, lyrCard.accentColor.b, 0.24)
+          implicitWidth: syncBtnTxt.implicitWidth + 14
+          height: 26
+          radius: 6
+          scale: syncBtnMouse.pressed ? 0.96 : 1.0
+          color: Qt.rgba(lyrCard.accentColor.r, lyrCard.accentColor.g, lyrCard.accentColor.b, syncBtnMouse.containsMouse ? 0.34 : 0.24)
           border.width: 1
           border.color: lyrCard.accentColor
-          Text { id: syncBtnTxt; anchors.centerIn: parent; textFormat: Text.PlainText; text: lyrCard.syncButtonLabel; color: lyrCard.accentColor; font.family: lyrCard.fontFamily; font.pixelSize: 9; font.bold: true }
+          Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+          Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
+          Text { id: syncBtnTxt; anchors.centerIn: parent; textFormat: Text.PlainText; text: lyrCard.syncButtonLabel; color: lyrCard.accentColor; font.family: lyrCard.fontFamily; font.pixelSize: 10; font.bold: true }
           MouseArea {
+            id: syncBtnMouse
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onEntered: lyrCard.tooltipRequested(parent, "Save edits and notify host application to sync")
             onExited: lyrCard.tooltipDismissed(parent)
             onClicked: lyrCard.saveDraft(true)
+          }
+        }
+      }
+    }
+  }
+
+  // Apple-style Floating Dropdown Popover for Line Length (bars) & Vocal Layer
+  Rectangle {
+    id: rowSelectMenu
+    readonly property bool menuOpen: lyrCard.editMode && lyrCard.openMenuRow >= 0 && lyrCard.openMenuKind.length > 0
+    readonly property var targetLine: (lyrCard.openMenuRow >= 0 && lyrCard.openMenuRow < lyrCard.draftLines.length)
+      ? lyrCard.draftLines[lyrCard.openMenuRow]
+      : null
+    z: 60
+    visible: opacity > 0.01
+    opacity: menuOpen ? 1.0 : 0.0
+    scale: menuOpen ? 1.0 : 0.96
+    transformOrigin: Item.TopLeft
+    width: lyrCard.openMenuKind === "bars" ? 160 : 148
+    height: (lyrCard.openMenuKind === "bars" ? barsMenuCol.implicitHeight : layerMenuCol.implicitHeight) + 10
+    x: Math.max(10, Math.min(lyrCard.width - width - 10, lyrCard.openMenuX))
+    y: {
+      var below = lyrCard.openMenuY
+      var maxY = lyrCard.height - height - 8
+      return (below <= maxY) ? below : Math.max(8, lyrCard.openMenuY - height - 28)
+    }
+    radius: 9
+    color: Qt.rgba(lyrCard.surfaceColor.r, lyrCard.surfaceColor.g, lyrCard.surfaceColor.b, 0.98)
+    border.width: 1
+    border.color: Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, 0.56)
+
+    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+
+    // Bar Length Options
+    ColumnLayout {
+      id: barsMenuCol
+      visible: lyrCard.openMenuKind === "bars"
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.margins: 5
+      spacing: 2
+
+      Repeater {
+        model: lyrCard.barSpanOptions
+
+        Rectangle {
+          id: barOpt
+          required property var modelData
+          readonly property bool isCurrent: Boolean(rowSelectMenu.targetLine && Math.round(Number(rowSelectMenu.targetLine.bars) || 2) === modelData.value)
+          Layout.fillWidth: true
+          height: 30
+          radius: 6
+          color: isCurrent
+            ? Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, 0.22)
+            : (barOptMouse.containsMouse ? Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.11) : "transparent")
+          Behavior on color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
+
+          RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
+            spacing: 6
+
+            ColumnLayout {
+              Layout.fillWidth: true
+              spacing: 0
+              Text {
+                textFormat: Text.PlainText
+                text: String(barOpt.modelData.label)
+                color: barOpt.isCurrent ? lyrCard.editAccentColor : lyrCard.textColor
+                font.family: lyrCard.fontFamily
+                font.pixelSize: 10
+                font.bold: true
+              }
+              Text {
+                textFormat: Text.PlainText
+                text: String(barOpt.modelData.hint)
+                color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.62)
+                font.family: lyrCard.fontFamily
+                font.pixelSize: 8
+              }
+            }
+
+            Text {
+              visible: barOpt.isCurrent
+              textFormat: Text.PlainText
+              text: "\u2713"
+              color: lyrCard.editAccentColor
+              font.family: lyrCard.fontFamily
+              font.pixelSize: 11
+              font.bold: true
+            }
+          }
+
+          MouseArea {
+            id: barOptMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+              lyrCard.updateDraftField(lyrCard.openMenuRow, "bars", barOpt.modelData.value)
+              lyrCard.closeMenus()
+            }
+          }
+        }
+      }
+    }
+
+    // Vocal Layer Options
+    ColumnLayout {
+      id: layerMenuCol
+      visible: lyrCard.openMenuKind === "layer"
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.margins: 5
+      spacing: 2
+
+      Repeater {
+        model: lyrCard.layerOptions
+
+        Rectangle {
+          id: layOpt
+          required property string modelData
+          readonly property color optCol: lyrCard.layerColor(modelData)
+          readonly property bool isCurrent: Boolean(rowSelectMenu.targetLine && String(rowSelectMenu.targetLine.layer || "Lead") === modelData)
+          Layout.fillWidth: true
+          height: 26
+          radius: 6
+          color: isCurrent
+            ? Qt.rgba(optCol.r, optCol.g, optCol.b, 0.22)
+            : (layOptMouse.containsMouse ? Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.11) : "transparent")
+          Behavior on color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
+
+          RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
+            spacing: 7
+
+            Rectangle {
+              width: 7
+              height: 7
+              radius: 4
+              color: layOpt.optCol
+            }
+
+            Text {
+              Layout.fillWidth: true
+              textFormat: Text.PlainText
+              text: layOpt.modelData
+              color: layOpt.isCurrent ? layOpt.optCol : lyrCard.textColor
+              font.family: lyrCard.fontFamily
+              font.pixelSize: 10
+              font.bold: layOpt.isCurrent
+            }
+
+            Text {
+              visible: layOpt.isCurrent
+              textFormat: Text.PlainText
+              text: "\u2713"
+              color: layOpt.optCol
+              font.family: lyrCard.fontFamily
+              font.pixelSize: 11
+              font.bold: true
+            }
+          }
+
+          MouseArea {
+            id: layOptMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+              lyrCard.updateDraftField(lyrCard.openMenuRow, "layer", layOpt.modelData)
+              lyrCard.closeMenus()
+            }
           }
         }
       }
