@@ -75,7 +75,7 @@ def midi_to_note_name(midi: int, use_flats: bool = True) -> str:
     return f"{names[m % 12]}{(m // 12) - 1}"
 
 
-def _scale_notes_for_key(key_str: str, base_octave: int = 4) -> tuple[list[int], bool]:
+def _scale_notes_for_key(key_str: str, base_octave: int = 3) -> tuple[list[int], bool]:
     raw = str(key_str or "Dm").strip()
     m = re.match(r"^([A-Ga-g][#b]?)\s*(m|min|minor|maj|major)?", raw, re.IGNORECASE)
     if not m:
@@ -88,11 +88,12 @@ def _scale_notes_for_key(key_str: str, base_octave: int = 4) -> tuple[list[int],
         use_flats = ("b" in rk) or (rk in ("D", "F", "G", "C") and is_minor) or (rk == "F" and not is_minor)
 
     intervals = MINOR_INTERVALS if is_minor else MAJOR_INTERVALS
-    # Keep comfortable singable range around C4..E5 (MIDI 60..76)
+    # Keep default auto-generated range comfortable & moderate (<= D4 default, <= F4 max)
     base_midi = (base_octave + 1) * 12 + root_semi
-    if base_midi > 67:
+    if base_midi > 55:
         base_midi -= 12
-    scale = [base_midi + iv for iv in intervals] + [base_midi + 12 + iv for iv in intervals[:4]]
+    raw_scale = [base_midi + iv for iv in intervals] + [base_midi + 12 + iv for iv in intervals[:4]]
+    scale = [min(65, max(48, n)) for n in raw_scale]
     return scale, use_flats
 
 

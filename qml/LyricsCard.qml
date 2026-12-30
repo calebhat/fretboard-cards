@@ -118,6 +118,9 @@ Rectangle {
     draftVersion += 1
     expanded = true
     editMode = true
+    Qt.callLater(function() {
+      if (titleEdit) titleEdit.cursorPosition = 0
+    })
   }
 
   function buildDraftCard() {
@@ -254,7 +257,7 @@ Rectangle {
     spacing: 8
 
     // =========================================================================
-    // HEADER ROW: Accent Dot + Title + Key/BPM + Play/Stop + Edit/Save + Fold
+    // HEADER ROW 1: Accent Dot + Full Title + Collapse (zero crushed titles!)
     // =========================================================================
     RowLayout {
       Layout.fillWidth: true
@@ -279,10 +282,57 @@ Rectangle {
         font.bold: true
       }
 
+      // Collapse / Expand Toggle
+      Rectangle {
+        id: foldBtn
+        width: 24
+        height: 24
+        radius: 6
+        scale: foldMouse.pressed ? 0.94 : 1.0
+        color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, foldMouse.containsMouse ? 0.16 : 0.08)
+        border.width: 1
+        border.color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, foldMouse.containsMouse ? 0.24 : 0.12)
+
+        Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
+
+        Text {
+          anchors.centerIn: parent
+          textFormat: Text.PlainText
+          text: "\u25BE"
+          color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.84)
+          font.family: lyrCard.fontFamily
+          font.pixelSize: 11
+          rotation: lyrCard.expanded ? 0 : -90
+          Behavior on rotation { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+        }
+        MouseArea {
+          id: foldMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onEntered: lyrCard.tooltipRequested(foldBtn, lyrCard.expanded ? "Collapse vocal timeline" : "Expand vocal timeline")
+          onExited: lyrCard.tooltipDismissed(foldBtn)
+          onClicked: {
+            lyrCard.closeMenus()
+            if (lyrCard.editMode) lyrCard.editMode = false
+            lyrCard.expanded = !lyrCard.expanded
+          }
+        }
+      }
+    }
+
+    // =========================================================================
+    // HEADER ROW 2: Wrapping Flow Controls (BPM/Key + Play/Stop + Edit/Save)
+    // =========================================================================
+    Flow {
+      Layout.fillWidth: true
+      spacing: 6
+
       // Key & BPM pill
       Rectangle {
         visible: !lyrCard.editMode
-        implicitWidth: metaTxt.implicitWidth + 12
+        width: metaTxt.implicitWidth + 12
         height: 24
         radius: 6
         color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.08)
@@ -303,7 +353,7 @@ Rectangle {
       // Vocal Melody Sonic Preview Play / Stop Button
       Rectangle {
         id: playAllBtn
-        implicitWidth: playAllTxt.implicitWidth + 14
+        width: playAllTxt.implicitWidth + 14
         height: 24
         radius: 6
         scale: playAllMouse.pressed ? 0.96 : 1.0
@@ -348,7 +398,7 @@ Rectangle {
       // Edit / Save Button
       Rectangle {
         id: editBtn
-        implicitWidth: editBtnTxt.implicitWidth + 14
+        width: editBtnTxt.implicitWidth + 14
         height: 24
         radius: 6
         scale: editBtnMouse.pressed ? 0.96 : 1.0
@@ -383,45 +433,6 @@ Rectangle {
           onClicked: {
             if (lyrCard.editMode) lyrCard.saveDraft(false)
             else lyrCard.enterEditMode()
-          }
-        }
-      }
-
-      // Collapse / Expand Toggle
-      Rectangle {
-        id: foldBtn
-        width: 24
-        height: 24
-        radius: 6
-        scale: foldMouse.pressed ? 0.94 : 1.0
-        color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, foldMouse.containsMouse ? 0.16 : 0.08)
-        border.width: 1
-        border.color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, foldMouse.containsMouse ? 0.24 : 0.12)
-
-        Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
-        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
-
-        Text {
-          anchors.centerIn: parent
-          textFormat: Text.PlainText
-          text: "\u25BE"
-          color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.84)
-          font.family: lyrCard.fontFamily
-          font.pixelSize: 11
-          rotation: lyrCard.expanded ? 0 : -90
-          Behavior on rotation { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-        }
-        MouseArea {
-          id: foldMouse
-          anchors.fill: parent
-          hoverEnabled: true
-          cursorShape: Qt.PointingHandCursor
-          onEntered: lyrCard.tooltipRequested(foldBtn, lyrCard.expanded ? "Collapse vocal timeline" : "Expand vocal timeline")
-          onExited: lyrCard.tooltipDismissed(foldBtn)
-          onClicked: {
-            lyrCard.closeMenus()
-            if (lyrCard.editMode) lyrCard.editMode = false
-            lyrCard.expanded = !lyrCard.expanded
           }
         }
       }
@@ -732,6 +743,8 @@ Rectangle {
                   }
                   ctx.stroke()
 
+                  var lastAboveRight = -999
+                  var lastBelowRight = -999
                   for (var pi = 0; pi < pts.length; pi++) {
                     var p = pts[pi]
                     var barW = Math.min(p.w, padL + gridW - p.x)
@@ -740,11 +753,26 @@ Rectangle {
                     ctx.fillStyle = "#FFFFFF"
                     ctx.fillRect(p.x, p.y - 3.5, 2.5, 7)
 
-                    if (p.label && p.w >= 14) {
-                      ctx.font = "700 8.5px monospace"
-                      ctx.textAlign = "left"
-                      ctx.fillStyle = "rgba(248,250,252,0.92)"
-                      ctx.fillText(p.label, p.x + 3, Math.max(topY + 8, p.y - 5))
+                    // Stagger pitch labels above/below so 8th-note melodies keep their note names without dropping!
+                    if (p.label) {
+                      var lblStr = String(p.label)
+                      var lblW = lblStr.length * 4.8 + 4
+                      var drawAbove = (p.x >= lastAboveRight) || (pi % 2 === 0 && p.x >= lastBelowRight)
+                      if (drawAbove && p.x >= lastAboveRight) {
+                        var lx = Math.min(padL + gridW - lblW + 2, p.x)
+                        ctx.font = "700 7.5px monospace"
+                        ctx.textAlign = "left"
+                        ctx.fillStyle = "rgba(248,250,252,0.92)"
+                        ctx.fillText(lblStr, lx, Math.max(topY + 8, p.y - 5))
+                        lastAboveRight = lx + lblW
+                      } else if (p.x >= lastBelowRight) {
+                        var lx2 = Math.min(padL + gridW - lblW + 2, p.x)
+                        ctx.font = "700 7.5px monospace"
+                        ctx.textAlign = "left"
+                        ctx.fillStyle = "rgba(248,250,252,0.82)"
+                        ctx.fillText(lblStr, lx2, Math.min(botY - 1, p.y + 11.5))
+                        lastBelowRight = lx2 + lblW
+                      }
                     }
                   }
                 }
@@ -806,6 +834,7 @@ Rectangle {
           TextInput {
             id: keyEdit
             anchors.fill: parent
+            clip: true
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             text: lyrCard.draftKey
@@ -845,13 +874,13 @@ Rectangle {
             anchors.margins: 8
             spacing: 6
 
-            RowLayout {
+            Flow {
               Layout.fillWidth: true
               spacing: 5
 
               // Unified Bar Start Stepper (- | B1-2 | +)
               Rectangle {
-                implicitWidth: barStepRow.implicitWidth + 4
+                width: barStepRow.implicitWidth + 6
                 height: 22
                 radius: 5
                 color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.08)
@@ -908,7 +937,7 @@ Rectangle {
               // Apple-style Dropdown Select for Bar Length (1, 2, 4 bars)
               Rectangle {
                 id: spanSelectBtn
-                implicitWidth: spanRow.implicitWidth + 12
+                width: spanRow.implicitWidth + 12
                 height: 22
                 radius: 5
                 scale: spanMouse.pressed ? 0.96 : 1.0
@@ -961,7 +990,7 @@ Rectangle {
               // Apple-style Dropdown Select for Vocal Layer
               Rectangle {
                 id: layerSelectBtn
-                implicitWidth: edLayRow.implicitWidth + 12
+                width: edLayRow.implicitWidth + 12
                 height: 22
                 radius: 5
                 scale: layerMouse.pressed ? 0.96 : 1.0
@@ -1006,8 +1035,6 @@ Rectangle {
                   onClicked: lyrCard.toggleRowMenu(editRowCard.index, "layer", layerSelectBtn)
                 }
               }
-
-              Item { Layout.fillWidth: true }
 
               Rectangle {
                 width: 22
@@ -1129,9 +1156,11 @@ Rectangle {
                   visible: notesInput.text.length === 0
                   anchors.fill: parent
                   anchors.leftMargin: 7
+                  anchors.rightMargin: 7
                   verticalAlignment: Text.AlignVCenter
+                  elide: Text.ElideRight
                   textFormat: Text.PlainText
-                  text: "Notes (auto if blank, e.g. D4 F4 G4 A4)"
+                  text: "Notes (auto if blank, e.g. C3 D3 G3 A3)"
                   color: Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.48)
                   font.family: lyrCard.fontFamily
                   font.pixelSize: 10
@@ -1189,26 +1218,6 @@ Rectangle {
               lyrCard.closeMenus()
               lyrCard.editMode = false
             }
-          }
-        }
-
-        Rectangle {
-          implicitWidth: saveOnlyTxt.implicitWidth + 14
-          height: 26
-          radius: 6
-          scale: saveOnlyMouse.pressed ? 0.96 : 1.0
-          color: Qt.rgba(lyrCard.editAccentColor.r, lyrCard.editAccentColor.g, lyrCard.editAccentColor.b, saveOnlyMouse.containsMouse ? 0.32 : 0.22)
-          border.width: 1
-          border.color: lyrCard.editAccentColor
-          Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
-          Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
-          Text { id: saveOnlyTxt; anchors.centerIn: parent; textFormat: Text.PlainText; text: "\u2713 Save"; color: lyrCard.editAccentColor; font.family: lyrCard.fontFamily; font.pixelSize: 10; font.bold: true }
-          MouseArea {
-            id: saveOnlyMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: lyrCard.saveDraft(false)
           }
         }
 
