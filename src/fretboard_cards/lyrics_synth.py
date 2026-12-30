@@ -95,10 +95,15 @@ def _synth_vocal_note(
         air = rng.uniform(-1.0, 1.0, n).astype(np.float32)
         sig += air * 0.065
 
+    # Blend controlled fundamental under formant-shaped harmonics (avoid boomy sine dominance)
+    fund = np.sin(phase).astype(np.float32)
     if bright:
         sig = _formant_filter_fft(sig, f1=640.0, f2=1280.0, f3=2680.0)
     else:
         sig = _formant_filter_fft(sig, f1=440.0, f2=980.0, f3=2450.0)
+    warmth = 1.15 if freq_hz < 220.0 else 1.0
+    f0_w = 0.08
+    sig = (sig * 0.94 + fund * f0_w * warmth).astype(np.float32)
 
     # Smooth musical ADSR envelope
     env = np.ones(n, dtype=np.float32)
@@ -137,6 +142,24 @@ def _synth_warm_pad_chord(root_midi: int, is_minor: bool, dur_s: float, level: f
     return pad * level
 
 
+def _apply_articulation_dip(
+    sig: np.ndarray,
+    *,
+    dip_db: float = -12.0,
+    dip_half_ms: float = 32.0,
+) -> np.ndarray:
+    """Apply a smooth cosine articulation dip at the head of a syllable to separate consecutive notes."""
+    n = len(sig)
+    dip_half_n = min(n // 2, max(16, int(round(dip_half_ms * 0.001 * SR))))
+    if dip_half_n <= 0:
+        return sig
+    dip_gain = 10.0 ** (dip_db / 20.0)
+    ramp = dip_gain + (1.0 - dip_gain) * 0.5 * (1.0 - np.cos(np.linspace(0.0, math.pi, dip_half_n, dtype=np.float32)))
+    out = sig.copy()
+    out[:dip_half_n] *= ramp
+    return out
+
+
 def _add_click_track(mix: np.ndarray, total_beats: int, beat_s: float, level: float = 0.13) -> None:
     n = len(mix)
     for b in range(total_beats):
@@ -144,11 +167,24 @@ def _add_click_track(mix: np.ndarray, total_beats: int, beat_s: float, level: fl
         if pos >= n - 64:
             break
         is_down = (b % 4 == 0)
-        freq = 1620.0 if is_down else 1080.0
-        cl_len = min(int(0.022 * SR), n - pos)
+        cl_len = min(int(0.024 * SR), n - pos)
         t = np.arange(cl_len, dtype=np.float32) / SR
-        tick = np.sin(2.0 * math.pi * freq * t) * np.exp(-t / 0.0045)
-        mix[pos : pos + cl_len] += tick.astype(np.float32) * (level * (1.35 if is_down else 0.82))
+        if is_down:
+            body = (
+                0.72 * np.sin(2.0 * math.pi * 1620.0 * t)
+                + 0.34 * np.sin(2.0 * math.pi * 810.0 * t)
+            ) * np.exp(-t / 0.0075)
+            gain = level * 2.30
+        else:
+            body = (
+                0.72 * np.sin(2.0 * math.pi * 1120.0 * t)
+                + 0.32 * np.sin(2.0 * math.pi * 560.0 * t)
+            ) * np.exp(-t / 0.0065)
+            gain = level * 2.05
+        tpk = float(np.max(np.abs(body)))
+        if tpk > 1e-6:
+            body = body / tpk
+        mix[pos : pos + cl_len] += (body * gain).astype(np.float32)
 
 
 def _write_stereo_wav(path: Path, left: np.ndarray, right: np.ndarray) -> None:
@@ -205,10 +241,11 @@ def render_lyrics_preview(card: dict[str, Any], line_index: int | None = None) -
         bars = max(0.5, float(ln.get("bars") or 2.0))
         if prev_end_bar is not None:
             gap_bars = bar - prev_end_bar
-            if 0 < gap_bars <= 2.0:
-                cursor_beats += gap_bars * 4.0
+            if 0.0 < gap_bars <= 2.0:
+                cursor_beats += max(1, int(round(gap_bars))) * 4.0
             elif gap_bars > 2.0:
-                cursor_beats += 2.0  # Trim big arrangement gaps to a crisp 2-beat breath
+                cursor_beats += 4.0  # Compress long silent gaps to 1 clean downbeat-aligned bar
+            cursor_beats = math.ceil((cursor_beats - 1e-6) / 4.0) * 4.0
         dur_beats = bars * 4.0
         placements.append((cursor_beats, dur_beats, ln))
         cursor_beats += dur_beats
@@ -247,8 +284,10 @@ def render_lyrics_preview(card: dict[str, Any], line_index: int | None = None) -
                 n_dur_beats = max(0.55, min(2.4, dur_beats - b_off - 0.15))
 
             hz = _midi_to_hz(int(mval))
-            pos = int((start_beat + b_off) * beat_s * SR)
+            pos = max(0, int((start_beat + b_off) * beat_s * SR))
             vox = _synth_vocal_note(hz, n_dur_beats * beat_s, velocity=0.95, breathy=is_breathy, bright=is_bright, rng=rng)
+            if ni > 0:
+                vox = _apply_articulation_dip(vox, dip_db=-12.0, dip_half_ms=32.0)
             _mix_add(left, vox, pos)
             _mix_add(right, vox, pos)
 
@@ -268,9 +307,9 @@ def render_lyrics_preview(card: dict[str, Any], line_index: int | None = None) -
         left += wet_l
         right += wet_r
 
-    # Subtle studio beat pocket click
+    # Crisp studio beat pocket click (balanced with new harmonic click voicing)
     click = np.zeros(n_total, dtype=np.float32)
-    _add_click_track(click, total_beats, beat_s, level=0.11)
+    _add_click_track(click, total_beats, beat_s, level=0.07)
     left += click
     right += click
     return left, right

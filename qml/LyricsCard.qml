@@ -41,6 +41,7 @@ Rectangle {
   property string draftTitle: ""
   property string draftKey: "Dm"
   property int draftBpm: 128
+  property bool draftBpmLocked: false
   property var draftLines: []
   property var _draftStore: []
   property int draftVersion: 0
@@ -97,6 +98,7 @@ Rectangle {
     draftTitle = String((cardData && cardData.title) || "Vocal & Lyrics Arrangement")
     draftKey = String((cardData && cardData.key) || "Dm")
     draftBpm = Math.round(Number((cardData && cardData.bpm) || 128))
+    draftBpmLocked = Boolean(cardData && cardData.bpmLocked)
     var src = lineList
     var copy = []
     for (var i = 0; i < src.length; i++) {
@@ -145,6 +147,7 @@ Rectangle {
       title: String(draftTitle || "Vocal & Lyrics Arrangement").trim(),
       key: String(draftKey || "Dm").trim(),
       bpm: Math.max(60, Math.min(220, Number(draftBpm) || 128)),
+      bpmLocked: Boolean(draftBpmLocked),
       lines: outLines
     }
   }
@@ -674,6 +677,16 @@ Rectangle {
                   var midis = (ln.midi && ln.midi.length > 0) ? ln.midi : []
                   var notes = (ln.notes && ln.notes.length > 0) ? ln.notes : []
                   var beats = (ln.beats && ln.beats.length > 0) ? ln.beats : []
+                  var allowPickup = startBar > 1
+                  var minBeat = 0
+                  if (allowPickup) {
+                    for (var bi = 0; bi < beats.length; bi++) {
+                      var bv = Number(beats[bi])
+                      if (isFinite(bv) && bv < minBeat) minBeat = bv
+                    }
+                  }
+                  var pickupLead = allowPickup ? Math.min(1.5, Math.ceil(Math.max(0, -minBeat) * 2.0) / 2.0) : 0
+                  var visSpan = pickupLead + totalBeats
 
                   var padL = 4
                   var padR = 6
@@ -685,14 +698,23 @@ Rectangle {
                   ctx.fillStyle = "rgba(15,23,42,0.58)"
                   ctx.fillRect(padL, topY - 2, gridW, gridH + 4)
 
+                  // Subtle tinted anacrusis pickup gutter [-pickupLead, 0) left of BAR N downbeat
+                  if (pickupLead > 0) {
+                    var puW = (pickupLead / visSpan) * gridW
+                    ctx.fillStyle = Qt.rgba(accent.r, accent.g, accent.b, 0.11)
+                    ctx.fillRect(padL, topY - 2, puW, gridH + 4)
+                  }
+
                   // Barlines & Beat ticks
                   var intBars = Math.max(1, Math.ceil(spanBars))
                   for (var b = 0; b <= intBars * 4; b++) {
-                    var bx = padL + (b / totalBeats) * gridW
+                    var bx = padL + ((b + pickupLead) / visSpan) * gridW
                     if (bx > padL + gridW + 1) break
                     var isBarLine = (b % 4 === 0)
-                    ctx.strokeStyle = isBarLine ? "rgba(248,250,252,0.30)" : "rgba(248,250,252,0.10)"
-                    ctx.lineWidth = isBarLine ? 1.2 : 1.0
+                    ctx.strokeStyle = (b === 0 && pickupLead > 0)
+                      ? "rgba(248,250,252,0.52)"
+                      : (isBarLine ? "rgba(248,250,252,0.30)" : "rgba(248,250,252,0.10)")
+                    ctx.lineWidth = (b === 0 && pickupLead > 0) ? 1.6 : (isBarLine ? 1.2 : 1.0)
                     ctx.beginPath()
                     ctx.moveTo(bx, topY - 2)
                     ctx.lineTo(bx, botY + 2)
@@ -722,11 +744,12 @@ Rectangle {
 
                   var pts = []
                   for (var ni = 0; ni < midis.length; ni++) {
-                    var bOff = (ni < beats.length) ? Number(beats[ni]) : (ni * (totalBeats / midis.length))
+                    var rawB = (ni < beats.length) ? Number(beats[ni]) : (ni * (totalBeats / midis.length))
+                    var bOff = allowPickup ? Math.max(-pickupLead, rawB) : Math.max(0, rawB)
                     var nextB = (ni + 1 < beats.length) ? Number(beats[ni + 1]) : Math.min(totalBeats, bOff + (totalBeats / midis.length) * 0.85)
                     var durB = Math.max(0.4, Math.min(2.2, nextB - bOff - 0.12))
-                    var nx = padL + (bOff / totalBeats) * gridW
-                    var nw = Math.max(12, (durB / totalBeats) * gridW)
+                    var nx = padL + ((bOff + pickupLead) / visSpan) * gridW
+                    var nw = Math.max(12, (durB / visSpan) * gridW)
                     var normP = (Number(midis[ni]) - minM) / Math.max(1, (maxM - minM))
                     var ny = botY - 5 - normP * (gridH - 18)
                     pts.push({ x: nx, w: nw, y: ny, label: (ni < notes.length) ? String(notes[ni]) : "" })
@@ -753,25 +776,29 @@ Rectangle {
                     ctx.fillStyle = "#FFFFFF"
                     ctx.fillRect(p.x, p.y - 3.5, 2.5, 7)
 
-                    // Stagger pitch labels above/below so 8th-note melodies keep their note names without dropping!
+                    // Stagger pitch labels above/below with horizontal collision spacing so 8th-note melodies stay readable
                     if (p.label) {
                       var lblStr = String(p.label)
-                      var lblW = lblStr.length * 4.8 + 4
+                      var lblW = lblStr.length * 4.8 + 6
                       var drawAbove = (p.x >= lastAboveRight) || (pi % 2 === 0 && p.x >= lastBelowRight)
                       if (drawAbove && p.x >= lastAboveRight) {
                         var lx = Math.min(padL + gridW - lblW + 2, p.x)
-                        ctx.font = "700 7.5px monospace"
-                        ctx.textAlign = "left"
-                        ctx.fillStyle = "rgba(248,250,252,0.92)"
-                        ctx.fillText(lblStr, lx, Math.max(topY + 8, p.y - 5))
-                        lastAboveRight = lx + lblW
+                        if (lx >= padL + (pickupLead > 0 ? 18 : 0)) {
+                          ctx.font = "700 7.5px monospace"
+                          ctx.textAlign = "left"
+                          ctx.fillStyle = "rgba(248,250,252,0.92)"
+                          ctx.fillText(lblStr, lx, Math.max(topY + 8, p.y - 5))
+                          lastAboveRight = lx + lblW
+                        }
                       } else if (p.x >= lastBelowRight) {
                         var lx2 = Math.min(padL + gridW - lblW + 2, p.x)
-                        ctx.font = "700 7.5px monospace"
-                        ctx.textAlign = "left"
-                        ctx.fillStyle = "rgba(248,250,252,0.82)"
-                        ctx.fillText(lblStr, lx2, Math.min(botY - 1, p.y + 11.5))
-                        lastBelowRight = lx2 + lblW
+                        if (lx2 >= padL + (pickupLead > 0 ? 18 : 0)) {
+                          ctx.font = "700 7.5px monospace"
+                          ctx.textAlign = "left"
+                          ctx.fillStyle = "rgba(248,250,252,0.82)"
+                          ctx.fillText(lblStr, lx2, Math.min(botY - 1, p.y + 11.5))
+                          lastBelowRight = lx2 + lblW
+                        }
                       }
                     }
                   }
@@ -843,6 +870,38 @@ Rectangle {
             font.pixelSize: 11
             font.bold: true
             onTextEdited: lyrCard.draftKey = text
+          }
+        }
+
+        Rectangle {
+          width: lockTxt.implicitWidth + 14
+          height: 26
+          radius: 6
+          color: lyrCard.draftBpmLocked
+            ? Qt.rgba(245 / 255, 158 / 255, 11 / 255, 0.22)
+            : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.08)
+          border.width: 1
+          border.color: lyrCard.draftBpmLocked
+            ? Qt.rgba(245 / 255, 158 / 255, 11 / 255, 0.62)
+            : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.20)
+          Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+          Text {
+            id: lockTxt
+            anchors.centerIn: parent
+            textFormat: Text.PlainText
+            text: lyrCard.draftBpmLocked ? "LOCK" : "SYNC"
+            color: lyrCard.draftBpmLocked ? "#FCD34D" : Qt.rgba(lyrCard.textColor.r, lyrCard.textColor.g, lyrCard.textColor.b, 0.80)
+            font.family: lyrCard.fontFamily
+            font.pixelSize: 9.5
+            font.bold: true
+          }
+          MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onEntered: lyrCard.tooltipRequested(parent, lyrCard.draftBpmLocked ? "BPM locked to card (click to sync)" : "BPM synced to host (click to lock)")
+            onExited: lyrCard.tooltipDismissed(parent)
+            onClicked: lyrCard.draftBpmLocked = !lyrCard.draftBpmLocked
           }
         }
       }

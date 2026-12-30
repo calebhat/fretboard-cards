@@ -199,13 +199,16 @@ def normalize_lyrics_line(
             parsed_midis.append(mv)
             parsed_names.append(midi_to_note_name(mv, use_flats=use_flats))
 
-    # Parse explicit beat offsets
+    # Parse explicit beat offsets (allow anacrusis pickup beats [-1.5, 0) when bar > 1; clamp against >=4-beat bar)
     raw_beats = raw.get("beats")
     parsed_beats: list[float] = []
+    allow_pickup = bar > 1
+    beat_lo = -1.5 if allow_pickup else 0.0
+    beat_hi = max(total_beats, 4.0) - 0.25
     if isinstance(raw_beats, list):
         for b in raw_beats[:16]:
             try:
-                bv = max(0.0, min(total_beats - 0.25, float(b)))
+                bv = max(beat_lo, min(beat_hi, float(b)))
                 parsed_beats.append(round(bv, 2))
             except (TypeError, ValueError):
                 pass
@@ -236,11 +239,37 @@ def normalize_lyrics_line(
     }
 
 
+def _phrases_to_legacy_lines(phrases: list[Any], layer_name: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for ph in phrases:
+        if not isinstance(ph, dict):
+            continue
+        item = dict(ph)
+        if not item.get("layer"):
+            item["layer"] = layer_name
+        out.append(item)
+    return out
+
+
 def normalize_lyrics_card(obj: dict[str, Any], preserve_id: str | None = None) -> dict[str, Any] | None:
     """Validate & enrich a lyrics arrangement card into a clean UI-ready dictionary."""
     if not isinstance(obj, dict):
         return None
     raw_lines = obj.get("lines") or []
+    raw_layers = obj.get("layers") or []
+    if (not isinstance(raw_lines, list) or not raw_lines) and isinstance(raw_layers, list) and raw_layers:
+        merged_raw: list[dict[str, Any]] = []
+        for ly in raw_layers:
+            if isinstance(ly, dict) and isinstance(ly.get("phrases"), list):
+                ly_name = str(ly.get("name") or ly.get("role") or "Lead")
+                merged_raw.extend(_phrases_to_legacy_lines(ly["phrases"], ly_name))
+        merged_raw.sort(
+            key=lambda x: (
+                float(x.get("bar") or 1),
+                0 if str(x.get("layer") or "").strip().lower() == "lead" else 1,
+            )
+        )
+        raw_lines = merged_raw
     if not isinstance(raw_lines, list) or not raw_lines:
         return None
 
@@ -272,6 +301,10 @@ def normalize_lyrics_card(obj: dict[str, Any], preserve_id: str | None = None) -
         "bpm": bpm,
         "lines": lines,
     }
+    if obj.get("bpmLocked") is not None:
+        card["bpmLocked"] = bool(obj.get("bpmLocked"))
+    if isinstance(raw_layers, list) and raw_layers:
+        card["layers"] = list(raw_layers)
     if preserve_id:
         card["cardId"] = str(preserve_id)
     elif obj.get("cardId"):

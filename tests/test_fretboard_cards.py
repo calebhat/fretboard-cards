@@ -350,3 +350,78 @@ def test_qml_cards_have_dropdown_selects_and_balanced_delimiters():
         assert "Easing.OutCubic" in src, f"Missing OutCubic animation in {name}"
         assert "/home/" not in src, f"Hardcoded /home/ path in {name}"
         assert src.count("{") == src.count("}"), f"Unbalanced braces in {name}"
+
+
+def test_pickup_beats_short_bar_clamp_layers_and_synth_articulation() -> None:
+    card = normalize_lyrics_card({
+        "title": "Pickup & Layers",
+        "key": "Dm",
+        "bpm": 124,
+        "bpmLocked": True,
+        "layers": [
+            {
+                "role": "lead",
+                "name": "Lead",
+                "phrases": [
+                    {
+                        "section": "Chorus",
+                        "bar": 5,
+                        "bars": 0.5,
+                        "lyric": "Rising now",
+                        "notes": ["D4", "F4", "D4"],
+                        "beats": [-0.5, 0.0, 3.5],
+                    }
+                ],
+            },
+            {
+                "role": "harmony",
+                "name": "Harmony",
+                "phrases": [
+                    {
+                        "section": "Chorus",
+                        "bar": 5,
+                        "bars": 2,
+                        "lyric": "Rising now",
+                        "layer": "Harmony",
+                        "notes": ["A3", "C4"],
+                        "beats": [0.0, 2.0],
+                    }
+                ],
+            },
+        ],
+    })
+    assert card is not None
+    assert card["bpmLocked"] is True
+    assert len(card["layers"]) == 2
+    assert len(card["lines"]) == 2
+    assert card["lines"][0]["layer"] == "Lead"
+    assert card["lines"][1]["layer"] == "Harmony"
+    # bar > 1 preserves negative pickup beat and clamps against >=4-beat bar window
+    assert card["lines"][0]["beats"][0] == -0.5
+    assert card["lines"][0]["beats"][2] == 3.5
+
+    # Bar 1 clamps negative pickup back to 0.0
+    b1_card = normalize_lyrics_card({
+        "title": "Bar 1 Clamp",
+        "key": "Dm",
+        "bpm": 124,
+        "lines": [{"bar": 1, "bars": 1, "lyric": "Hello there", "notes": ["D4", "F4"], "beats": [-0.5, 0.5]}],
+    })
+    assert b1_card is not None and b1_card["lines"][0]["beats"][0] == 0.0
+
+    # Long gap (> 2 bars) compresses to a clean downbeat-aligned 4-beat bar
+    gap_card = normalize_lyrics_card({
+        "title": "Gap Test",
+        "key": "Dm",
+        "bpm": 120,
+        "lines": [
+            {"bar": 1, "bars": 1, "lyric": "One two", "notes": ["D4", "F4"], "beats": [0.0, 1.0]},
+            {"bar": 9, "bars": 1, "lyric": "Three four", "notes": ["G4", "D4"], "beats": [0.0, 1.0]},
+        ],
+    })
+    assert gap_card is not None
+    left, right = render_lyrics_preview(gap_card)
+    assert left.shape == right.shape and np.all(np.isfinite(left))
+    # 4 beats (line 1) + 4 beats (compressed 1-bar gap) + 4 beats (line 2) + 0.55s tail @ 120 BPM
+    expected_samples = int((12.0 * 0.5 + 0.55) * LYRICS_SR)
+    assert abs(len(left) - expected_samples) < 256
